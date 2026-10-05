@@ -172,6 +172,15 @@
   .sw{ width:34px; height:34px; border-radius:6px; cursor:pointer; pointer-events:auto;
        border:3px solid rgba(255,255,255,.25); }
   .sw.sel{ border-color:#fff; transform:scale(1.12); }
+  .roster{ display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:10px; }
+  .rcard{ pointer-events:auto; cursor:pointer; background:#141426; border:2px solid rgba(255,255,255,.18);
+    border-radius:8px; padding:8px 4px 7px; text-align:center; font-family:Impact,sans-serif; color:#fff; }
+  .rcard .rdot{ width:26px; height:26px; border-radius:50%; margin:0 auto 5px; border:2px solid #000; }
+  .rcard .rn{ font-size:13px; letter-spacing:.5px; line-height:1.05; }
+  .rcard .rs{ font-family:Arial,sans-serif; font-size:9px; color:#9aa3c8; margin-top:3px; }
+  .rcard.sel{ border-color:var(--gold); background:#2a2410; box-shadow:0 0 12px rgba(255,203,46,.45); }
+  .rstats{ margin-top:9px; font-size:12px; color:#cfd6ff; letter-spacing:1px; min-height:15px; }
+  @media (max-width:520px){ .roster{ grid-template-columns:repeat(3,1fr); } }
   .qbtn{ pointer-events:auto; cursor:pointer; font-family:Impact,sans-serif; letter-spacing:1px;
     border:2px solid rgba(255,255,255,.2); background:#1a1a2a; color:#fff;
     padding:6px 16px; border-radius:6px; margin:0 4px; font-size:16px; }
@@ -269,8 +278,9 @@
   <div class="tagline">VHS-era WWF energy meets N64 low-poly — core engine prototype</div>
 
   <div class="panel">
-    <div class="opt">YOUR TRUNKS
-      <div class="swatches" id="swatches"></div>
+    <div class="opt">CHOOSE YOUR WRESTLER
+      <div class="roster" id="roster"></div>
+      <div class="rstats" id="rstats"></div>
     </div>
     <div class="opt">GRAPHICS
       <span class="qbtn" data-q="0">LOW</span>
@@ -365,7 +375,30 @@ const S={ IDLE:'idle', WALK:'walk', STRIKE:'strike', HIT:'hit', DOWN:'down',
   PIN_ATK:'pinAtk', PIN_DEF:'pinDef', SUB_ATK:'subAtk', SUB_DEF:'subDef',
   WIN:'win', LOSE:'lose' };
 
-const TRUNK_COLORS=[0x2a6cff,0x18c46a,0xffcb2e,0xc026d3,0xff5a1f,0xe11d48];
+// Original golden-era archetypes. Stats are multipliers: speed (movement), power (damage
+// dealt), tough (damage taken is divided by it), spirit (meter gain).
+const ROSTER=[
+  { id:'gold', name:'CAPTAIN GOLD', style:'THE ICON', icon:'#ffcb2e',
+    skin:0xe0b088, hair:0xf2d670, trunk:0xd42020,
+    look:{hairstyle:'long',facial:'mustache',pad:0xf5d327,boot:0xf5d327,accent:0xf5d327,tape:0xf5d327},
+    stats:{speed:1.0,power:1.0,tough:1.0,spirit:1.35}, aggression:0.6 },
+  { id:'colossus', name:'THE COLOSSUS', style:'THE GIANT', icon:'#9aa0aa',
+    skin:0xd9a97e, hair:0x15100c, trunk:0x191921,
+    look:{hairstyle:'bald',facial:'beard',pad:0x191921,boot:0x111111,accent:0x191921,tights:true,bulk:1.18,scale:1.14},
+    stats:{speed:0.82,power:1.35,tough:1.25,spirit:0.85}, aggression:0.55 },
+  { id:'warpath', name:'WARPATH', style:'THE PAINTED FURY', icon:'#3a5f8f',
+    skin:0xdfae84, hair:0x14100e, trunk:0x3a5f8f,
+    look:{hairstyle:'mohawk',facepaint:'war',pad:0x141414,boot:0x141414,accent:0xd81f26,bulk:1.06},
+    stats:{speed:1.05,power:1.15,tough:1.1,spirit:0.9}, aggression:0.82 },
+  { id:'riot', name:'RIOT', style:'THE MOHAWKED MENACE', icon:'#35c422',
+    skin:0xe3b58c, hair:0x35c422, trunk:0x232228,
+    look:{hairstyle:'mohawk',facepaint:'war',pad:0x35c422,boot:0x141414,accent:0x35c422},
+    stats:{speed:1.1,power:1.1,tough:0.95,spirit:1.0}, aggression:0.78 },
+  { id:'relampago', name:'EL RELAMPAGO', style:'THE HIGH FLYER', icon:'#c026d3',
+    skin:0xc98e62, hair:0xc026d3, trunk:0xc026d3,
+    look:{hairstyle:'mask',facepaint:'mask',mask:0xc026d3,maskTrim:0xffcb2e,pad:0xffcb2e,boot:0xc026d3,accent:0xffcb2e,tights:true,bulk:0.92,scale:0.95},
+    stats:{speed:1.3,power:0.85,tough:0.85,spirit:1.15}, aggression:0.7 },
+];
 
 let QUALITY=1;              // 0 low / 1 med / 2 high
 const QHEIGHT=[360,540,760];
@@ -819,21 +852,31 @@ function skinMat(skin){ return new THREE.MeshPhongMaterial({color:skin,shininess
 function texMat(tex){ return new THREE.MeshPhongMaterial({map:tex,shininess:18,specular:0x3a2a20}); }
 
 function faceTexture(skin,hair,look){
-  return cachedTex('face'+skin+'_'+hair+'_'+look.facial+'_'+(look.facepaint||''),(ctx,w,h)=>{
+  return cachedTex('face'+skin+'_'+hair+'_'+look.facial+'_'+(look.facepaint||'')+'_'+(look.mask||''),(ctx,w,h)=>{
     ctx.fillStyle=hexCss(skin); ctx.fillRect(0,0,w,h);
     // soft shading under the brow and along the jaw gives the flat face some form
     const gr=ctx.createLinearGradient(0,0,0,h);
     gr.addColorStop(0,'rgba(0,0,0,0)'); gr.addColorStop(.82,'rgba(0,0,0,0)'); gr.addColorStop(1,'rgba(0,0,0,.28)');
     ctx.fillStyle=gr; ctx.fillRect(0,0,w,h);
     ctx.fillStyle=shadeCss(skin,.78); ctx.fillRect(w*.18,h*.36,w*.64,h*.06);
-    if(look.facepaint){
+    if(look.facepaint==='war'){
       ctx.fillStyle='#f2f2f2'; ctx.beginPath(); ctx.moveTo(w*.12,h*.3); ctx.lineTo(w*.88,h*.3); ctx.lineTo(w*.78,h*.6); ctx.lineTo(w*.22,h*.6); ctx.closePath(); ctx.fill();
       ctx.fillStyle='#c81e1e'; ctx.fillRect(w*.47,h*.08,w*.06,h*.6);
     }
-    // brows
-    ctx.fillStyle=hexCss(hair===0xf2d670?0x9a7a30:hair);
-    ctx.save(); ctx.translate(w*.33,h*.33); ctx.rotate(.12); ctx.fillRect(-w*.13,-h*.03,w*.26,h*.065); ctx.restore();
-    ctx.save(); ctx.translate(w*.67,h*.33); ctx.rotate(-.12); ctx.fillRect(-w*.13,-h*.03,w*.26,h*.065); ctx.restore();
+    if(look.facepaint==='mask'){
+      // luchador mask covers everything but the mouth; trimmed eye holes
+      ctx.fillStyle=hexCss(look.mask); ctx.fillRect(0,0,w,h*.66);
+      ctx.fillStyle=hexCss(look.maskTrim);
+      ctx.beginPath(); ctx.moveTo(w*.5,h*.02); ctx.lineTo(w*.62,h*.3); ctx.lineTo(w*.5,h*.24); ctx.lineTo(w*.38,h*.3); ctx.closePath(); ctx.fill();
+      [[.33],[.67]].forEach(([x])=>{ ctx.beginPath(); ctx.ellipse(w*x,h*.45,w*.13,h*.09,0,0,Math.PI*2); ctx.fill(); });
+      ctx.fillStyle=hexCss(look.skin||skin); [[.33],[.67]].forEach(([x])=>{ ctx.beginPath(); ctx.ellipse(w*x,h*.45,w*.1,h*.065,0,0,Math.PI*2); ctx.fill(); });
+    }
+    // brows (hidden under a mask)
+    if(look.facepaint!=='mask'){
+      ctx.fillStyle=hexCss(hair===0xf2d670?0x9a7a30:(hair===0x35c422?0x1a1410:hair));
+      ctx.save(); ctx.translate(w*.33,h*.33); ctx.rotate(.12); ctx.fillRect(-w*.13,-h*.03,w*.26,h*.065); ctx.restore();
+      ctx.save(); ctx.translate(w*.67,h*.33); ctx.rotate(-.12); ctx.fillRect(-w*.13,-h*.03,w*.26,h*.065); ctx.restore();
+    }
     // eyes: white, iris, highlight
     [[.33],[.67]].forEach(([x])=>{
       ctx.fillStyle='#f4efe6'; ctx.beginPath(); ctx.ellipse(w*x,h*.45,w*.085,h*.048,0,0,Math.PI*2); ctx.fill();
@@ -841,7 +884,7 @@ function faceTexture(skin,hair,look){
       ctx.fillStyle='#000'; ctx.beginPath(); ctx.arc(w*x,h*.452,w*.02,0,Math.PI*2); ctx.fill();
     });
     // nose: shadow wedge + nostrils
-    ctx.fillStyle=shadeCss(skin,.74);
+    ctx.fillStyle=look.facepaint==='mask'?shadeCss(look.mask,.7):shadeCss(skin,.74);
     ctx.beginPath(); ctx.moveTo(w*.5,h*.47); ctx.lineTo(w*.43,h*.63); ctx.lineTo(w*.57,h*.63); ctx.closePath(); ctx.fill();
     ctx.fillStyle=shadeCss(skin,.55); ctx.fillRect(w*.44,h*.62,w*.04,h*.02); ctx.fillRect(w*.52,h*.62,w*.04,h*.02);
     // mouth
@@ -941,7 +984,11 @@ function buildWrestler(opt){
   [-1,1].forEach(s=>{ const ear=new THREE.Mesh(new THREE.BoxGeometry(.05,.12,.08),sk); ear.position.set(s*.225,.25,0); head.add(ear); });
   const hairMat=new THREE.MeshPhongMaterial({color:hair,shininess:30,specular:0x333333});
   const hs=look.hairstyle||'short';
-  if(hs!=='bald'){
+  if(hs==='mask'){
+    const mm=new THREE.MeshPhongMaterial({color:look.mask,shininess:40,specular:0x444444});
+    skull.material=[mm,mm,mm,mm,faceMat,mm];
+    const top=new THREE.Mesh(new THREE.BoxGeometry(.44,.08,.46),mm); top.position.set(0,.5,0); head.add(top);
+  } else if(hs!=='bald'){
     const cap=new THREE.Mesh(new THREE.BoxGeometry(.46,.14,.48),hairMat); cap.position.set(0,.53,-.01); head.add(cap);
     const back=new THREE.Mesh(new THREE.BoxGeometry(.46,.34,.1),hairMat); back.position.set(0,.36,-.22); head.add(back);
     if(hs==='long'){ const mane=new THREE.Mesh(new THREE.BoxGeometry(.5,.62,.16),hairMat); mane.position.set(0,.12,-.24); head.add(mane);
@@ -981,6 +1028,7 @@ function buildWrestler(opt){
   const lLeg=leg(-1), rLeg=leg(1);
 
   root.userData.parts={torso,head,lArm,rArm,lLeg,rLeg,chest,trunks:hips};
+  if(look.scale) root.scale.setScalar(look.scale);
 
   // fake blob shadow
   const shadow=new THREE.Mesh(new THREE.CircleGeometry(0.7,18),
@@ -1107,7 +1155,9 @@ class Wrestler{
     this.ai={ decisionCd:0, reactCd:0, mashCd:0 };
     this.color=opt.trunk;
     this.invuln=0;
+    this.stats=opt.stats||{speed:1,power:1,tough:1,spirit:1};
   }
+  gainSpirit(v){ this.spirit=clamp(this.spirit+v*this.stats.spirit,0,100); updateSpiritUI(); }
 
   get downed(){ return this.state===S.DOWN || this.state===S.GETUP; }
   get busy(){ return ![S.IDLE,S.WALK].includes(this.state); }
@@ -1158,7 +1208,7 @@ class Wrestler{
   doTaunt(){
     if(!this.canAct()) return;
     this.faceFoe(); this.setState(S.TAUNT,1.2);
-    this.spirit=clamp(this.spirit+22,0,100); updateSpiritUI(); Audio.pop(0.5);
+    this.gainSpirit(22); Audio.pop(0.5);
   }
   attemptReverse(){
     if(this.state!==S.GRABBED || this.reverseTimer<=0 || this.usedReverse) return;
@@ -1266,8 +1316,8 @@ class Wrestler{
       this.moveHit=true;
       if(this.distToFoe()<=STRIKE_RANGE && !this.foe.downed && this.foe.invuln<=0){
         Audio.hit();
-        this.foe._takeStrike(this, 3.5);
-        this.spirit=clamp(this.spirit+3,0,100); updateSpiritUI();
+        this.foe._takeStrike(this, 3.5*this.stats.power);
+        this.gainSpirit(3);
       }
     }
     if(this.t>=this.dur) this.setState(S.IDLE);
@@ -1303,8 +1353,8 @@ class Wrestler{
     if(!this.moveHit && t>=move.contact){
       this.moveHit=true;
       const big = move.type==='strong'||move.type==='fin';
-      foe._takeMove(this, move.dmg, big? (move.type==='fin'?1.6:1.15):0.8);
-      this.spirit=clamp(this.spirit+move.spirit,0,100); updateSpiritUI();
+      foe._takeMove(this, move.dmg*this.stats.power, big? (move.type==='fin'?1.6:1.15):0.8);
+      this.gainSpirit(move.spirit);
       if(move.type==='fin'){ Audio.pop(1.6); }
     }
     if(this.t>=move.dur){
@@ -1399,7 +1449,7 @@ class Wrestler{
   /* ---- being hit ---- */
   _takeStrike(att, dmg){
     if(this.state===S.GRABBED) return;
-    this.hp=clamp(this.hp-dmg,0,100); updateHpUI();
+    this.hp=clamp(this.hp-dmg/this.stats.tough,0,100); updateHpUI();
     this.stagger+=30;
     // knockback
     const a=att.face; this.vx=Math.sin(a)*3.2; this.vz=Math.cos(a)*3.2;
@@ -1410,7 +1460,7 @@ class Wrestler{
     }
   }
   _takeMove(att, dmg, impact){
-    this.hp=clamp(this.hp-dmg,0,100); updateHpUI();
+    this.hp=clamp(this.hp-dmg/this.stats.tough,0,100); updateHpUI();
     Audio.thump(impact); shake(impact*0.5); hitStop(impact*60); Audio.pop(0.6+impact*0.3);
     // (knockdown handled when the grapple animation releases)
   }
@@ -1493,7 +1543,7 @@ function updateAI(ai,dt){
 }
 function steerToward(ai,foe,dt){
   const dx=foe.x-ai.x, dz=foe.z-ai.z; const d=Math.hypot(dx,dz)||1;
-  const sp=ai.aggression>0.7?5.2:4.4;
+  const sp=(ai.aggression>0.7?5.2:4.4)*ai.stats.speed;
   ai.vx=dx/d*sp; ai.vz=dz/d*sp; if(ai.state!==S.WALK) ai.setState(S.WALK);
 }
 function randDir(){ return ['F','S','A','D'][Math.floor(Math.random()*4)]; }
@@ -1640,7 +1690,7 @@ function handlePlayerInput(dt){
   if(keys['a']) mx-=1; if(keys['d']) mx+=1;
   if(keys['w']) mz-=1; if(keys['s']) mz+=1;
   if(stickVec.x||stickVec.y){ mx=stickVec.x; mz=stickVec.y; }
-  const run=keys['shift']?1.5:1; const sp=4.6*run;
+  const run=keys['shift']?1.5:1; const sp=4.6*run*p.stats.speed;
   if(mx||mz){ const d=Math.hypot(mx,mz)||1; p.vx=mx/d*sp; p.vz=mz/d*sp; if(p.state!==S.WALK) p.setState(S.WALK); }
 
   // actions
@@ -1660,15 +1710,19 @@ function startMatch(){
   Audio.init(); setCrowd(0.12);
   // clean old wrestlers if rematch
   if(P1){ disposeWrestler(P1); disposeWrestler(P2); }
-  P1=new Wrestler({name:'PLAYER',isPlayer:true, x:-2.5,z:0,face:Math.PI/2, trunk:GAME.playerColor, skin:0xe0b088, hair:0x2a1c0e,
-    look:{hairstyle:'short',facial:'goatee',pad:0x161616,boot:0x161616,accent:0xf4f4f4}});
-  P2=new Wrestler({name:'RIVAL', isPlayer:false,x: 2.5,z:0,face:-Math.PI/2, trunk:0x1a1a22, skin:0xcf9a6a, hair:0x111111, aggression:0.62,
-    look:{hairstyle:'long',facial:'beard',pad:0xc81e1e,boot:0x1a1a22,accent:0xc81e1e,tights:true,bulk:1.08}});
+  const pc=ROSTER[GAME.pick||0];
+  let ri=Math.floor(Math.random()*(ROSTER.length-1)); if(ri>=(GAME.pick||0)) ri++;
+  const rc=ROSTER[ri];
+  const opts=(r,extra)=>Object.assign({name:r.name,skin:r.skin,hair:r.hair,trunk:r.trunk,look:r.look,
+    stats:r.stats,aggression:r.aggression},extra);
+  P1=new Wrestler(opts(pc,{isPlayer:true, x:-2.5,z:0,face:Math.PI/2}));
+  P2=new Wrestler(opts(rc,{isPlayer:false,x: 2.5,z:0,face:-Math.PI/2}));
   P1.foe=P2; P2.foe=P1;
   $('p1name').textContent=P1.name; $('p2name').textContent=P2.name;
   P1.hp=P2.hp=100; P1.spirit=P2.spirit=0; updateHpUI(); updateSpiritUI();
   hideScreens(); GAME.state='intro';
-  announce('FIGHT!',1.2,'#ffcb2e'); Audio.bell();
+  announce(pc.name+'  VS  '+rc.name,1.4,'#ffcb2e'); Audio.bell();
+  setTimeout(()=>{ if(GAME.state==='intro'||GAME.state==='match') announce('FIGHT!',0.9,'#ffcb2e'); },900);
   setTimeout(()=>{ if(GAME.state==='intro') GAME.state='match'; }, 800);
 }
 function disposeWrestler(w){
@@ -1725,14 +1779,17 @@ function loop(){
 }
 
 /* ---------- UI WIRING ---------- */
-function buildSwatches(){
-  const wrap=$('swatches'); GAME.playerColor=TRUNK_COLORS[0];
-  TRUNK_COLORS.forEach((c,i)=>{
-    const d=document.createElement('div'); d.className='sw'+(i===0?' sel':'');
-    d.style.background='#'+c.toString(16).padStart(6,'0');
-    d.onclick=()=>{ GAME.playerColor=c; wrap.querySelectorAll('.sw').forEach(s=>s.classList.remove('sel')); d.classList.add('sel'); };
+function buildRoster(){
+  const wrap=$('roster'); GAME.pick=0;
+  const showStats=r=>{ const s=r.stats, f=v=>Math.round(v*10);
+    $('rstats').textContent=r.name+' — SPD '+f(s.speed)+' · PWR '+f(s.power)+' · GRIT '+f(s.tough)+' · SPIRIT '+f(s.spirit); };
+  ROSTER.forEach((r,i)=>{
+    const d=document.createElement('div'); d.className='rcard'+(i===0?' sel':'');
+    d.innerHTML='<div class="rdot" style="background:'+r.icon+'"></div><div class="rn">'+r.name+'</div><div class="rs">'+r.style+'</div>';
+    d.onclick=()=>{ GAME.pick=i; wrap.querySelectorAll('.rcard').forEach(s=>s.classList.remove('sel')); d.classList.add('sel'); showStats(r); };
     wrap.appendChild(d);
   });
+  showStats(ROSTER[0]);
 }
 function wireUI(){
   $('startBtn').onclick=()=>startMatch();
@@ -1750,7 +1807,7 @@ function wireUI(){
 
 /* ---------- BOOT ---------- */
 initScene();
-buildSwatches();
+buildRoster();
 wireUI();
 initTouch();
 loop();
