@@ -33,6 +33,7 @@
 
   /* ---------- HUD ---------- */
   #hud{ position:absolute; inset:0; pointer-events:none; z-index:10; }
+  body.menu #hud{ display:none; }
   /* cartridge-style HUD: name plates and spirit meters along the bottom, no big
      health bars hogging the top of the screen */
   .nameplate{
@@ -126,11 +127,30 @@
   /* ---------- OVERLAYS ---------- */
   .screen{
     position:absolute; inset:0; z-index:30; display:none;
-    flex-direction:column; align-items:center; justify-content:center;
+    flex-direction:column; align-items:center;
     background:radial-gradient(ellipse at center, rgba(20,20,45,.78), rgba(2,2,8,.96));
-    text-align:center; padding:24px;
+    text-align:center; padding:24px; overflow-y:auto; -webkit-overflow-scrolling:touch;
   }
   .screen.on{ display:flex; }
+  /* centered when it fits, scrollable from the top when it doesn't
+     (justify-content:center clips both ends of an overflowing column) */
+  .screen::before,.screen::after{ content:''; flex:1 0 0; }
+  .screen>*{ flex-shrink:0; }
+  /* phones in landscape: compact title so START is on screen without scrolling */
+  @media (max-height:500px){
+    .screen{ padding:10px 16px; }
+    .logo{ font-size:clamp(26px,9vh,44px) !important; }
+    .logo small{ font-size:.42em; }
+    .presents,.tagline,.soon{ display:none; }
+    .panel{ padding:8px 14px; margin-top:6px; }
+    .opt{ margin:4px 0; }
+    .roster{ margin-top:5px; gap:6px; }
+    .rcard{ padding:5px 3px 4px; }
+    .rcard .rdot{ width:16px; height:16px; margin-bottom:3px; }
+    .rcard .rs{ display:none; }
+    .rstats{ margin-top:4px; }
+    .row .btn{ padding:8px 22px; font-size:18px; margin:6px 6px 0; }
+  }
   .logo{
     font-size:clamp(34px,9vw,92px); line-height:.92; letter-spacing:2px;
     background:linear-gradient(#fff 30%,var(--gold) 55%,var(--gold2));
@@ -230,7 +250,7 @@
   #tTaunt { right:152px; bottom:140px; background:#555; width:52px; height:52px; font-size:11px; }
 </style>
 </head>
-<body>
+<body class="menu">
 <div id="game"></div>
 <div id="vignette"></div>
 
@@ -258,7 +278,7 @@
     <div id="struggleBarWrap"><div id="struggleBar"></div></div>
   </div>
 
-  <div id="hint">J/K tie-up → J/K + dir: move · L + dir: Irish whip · L: reverse · SPACE strike/pin · F special</div>
+  <div id="hint">J/K tie-up → J/K + dir: move · L + dir: Irish whip · L: reverse/block · SPACE strike/pin · F special</div>
 </div>
 
 <!-- ============ TOUCH ============ -->
@@ -267,9 +287,9 @@
   <div id="pad">
     <div class="tb" id="tTaunt">TAUNT</div>
     <div class="tb" id="tStrike">STR<br>IKE</div>
-    <div class="tb" id="tLight">LIGHT</div>
+    <div class="tb" id="tLight">WEAK</div>
     <div class="tb" id="tStrong">STRONG</div>
-    <div class="tb" id="tRev">REV</div>
+    <div class="tb" id="tRev">REV<br>WHIP</div>
     <div class="tb" id="tFin">FIN</div>
   </div>
 </div>
@@ -311,7 +331,7 @@
       <div><b>J</b> Weak tie-up (fast — beats strikes)</div>
       <div><b>K</b> Strong tie-up (slow — strikes stuff it)</div>
       <div class="full">LOCKED UP? Now pick the move — <b>J</b> or <b>K</b> + a direction. Every tie-up has its own moves. <b>L</b> + a direction whips them into the ropes; meet them coming back with <b>SPACE</b> (clothesline), <b>J</b> (back body drop) or <b>K</b> (powerslam).</div>
-      <div><b>L</b> Reverse — the instant a move starts. Press early and you're locked out!</div>
+      <div><b>L</b> Reverse — the instant a move starts. Press early and you're locked out! Free-standing, <b>L</b> blocks a strike.</div>
       <div><b>F</b> Special (meter full, or from a tie-up)</div>
       <div class="full">GROGGY — chain strikes or use weak holds (knee lifts, atomic drop) and they wobble, unable to reverse. Walk behind a groggy rival for REAR moves: German suplex, school-boy roll-up.</div>
       <div class="full">ON THE MAT — grapple at the HEAD: <b>J</b> pick them up groggy, <b>K</b> chinlock. At the LEGS: <b>J</b> stomps, <b>K</b> leg lock. <b>SPACE</b> covers. Momentum matters: the wrestler with more spirit wins more reversals.</div>
@@ -377,7 +397,7 @@ const S={ IDLE:'idle', WALK:'walk', STRIKE:'strike', HIT:'hit', DOWN:'down',
   WIN:'win', LOSE:'lose',
   // AKI-style grappling: lunge -> tie-up -> pick a move; groggy; Irish whip; whiffs
   GRAP_START:'grapStart', TIE_ATK:'tieAtk', TIE_DEF:'tieDef', DAZED:'dazed',
-  WHIP:'whip', WHIPPED:'whipped', WHIFF:'whiff' };
+  WHIP:'whip', WHIPPED:'whipped', WHIFF:'whiff', BLOCK:'block' };
 const TIE_WINDOW=0.9;          // seconds the attacker has to pick a move once locked up
 const GRAP_STARTUP={weak:0.12, strong:0.28}; // strong lunges are slower: strikes can stuff them
 
@@ -1177,6 +1197,12 @@ const MOVES={
   finisher:{name:'FINISHER!',  type:'fin',    dur:1.55, contact:0.85, dmg:30, spirit:0,
             prm:{dir:'front', dist:0.6, lift:2.6, spin:-Math.PI, faceFlip:false}},
 
+  // --- counter variants (type 'rev': no reversal-of-reversal, no extra callout) ---
+  revddt:  {name:'REVERSAL!', type:'rev', dur:0.95, contact:0.52, dmg:11, spirit:18,
+            prm:{dir:'front', dist:0.7, lift:0.9, spin:-Math.PI/2, faceFlip:true}},
+  revarmdrag:{name:'REVERSAL!', type:'rev', dur:0.8, contact:0.45, dmg:8, spirit:16,
+            prm:{dir:'side', dist:1.4, lift:1.0, spin:-Math.PI, faceFlip:false}},
+  revknee: {name:'REVERSAL!', type:'rev', anim:'hold', end:'dazed', dur:0.8, contact:0.5, dmg:7, spirit:16, prm:{lift:0}},
   // --- weak tie-up extras ---
   knees:   {name:'KNEE LIFTS', type:'light', anim:'hold', end:'dazed', dur:1.0, contact:0.55, dmg:7, spirit:10, prm:{lift:0}},
   armdrag: {name:'ARM DRAG',   type:'light', dur:0.85, contact:0.5, dmg:6, spirit:9,
@@ -1297,7 +1323,7 @@ class Wrestler{
     p.torso.rotation.x=0.35*u; p.lArm.rotation.x=-1.4*u; p.rArm.rotation.x=-1.4*u;
     if(this.t<this.dur) return;
     const foe=this.foe;
-    const grabbable=[S.IDLE,S.WALK,S.HIT,S.DAZED,S.TAUNT,S.STRIKE,S.GRAP_START,S.WHIFF].includes(foe.state);
+    const grabbable=[S.IDLE,S.WALK,S.HIT,S.DAZED,S.TAUNT,S.STRIKE,S.GRAP_START,S.WHIFF,S.BLOCK].includes(foe.state);
     if(!grabbable || this.distToFoe()>GRAPPLE_RANGE+0.15){
       // whiffed - stumble forward, wide open
       this.setState(S.WHIFF,0.5); Audio.pop(0.3); return;
@@ -1326,7 +1352,7 @@ class Wrestler{
   // pick the move out of the tie-up: 'J'/'K' + direction, 'L' + direction = Irish whip
   tieAction(button,dir){
     if(this.state!==S.TIE_ATK) return;
-    if(button==='F'&&this.spirit>=100){ this._fromTieFinisher(); return; }
+    if(button==='F'){ if(this.spirit>=100) this._fromTieFinisher(); return; }
     if(button==='L'){ this._irishWhip(dir); return; }
     const pick=pickTieMove(this.tieKind,this.tieRear,button,dir);
     if(dir==='A') this._sideSign=-1; else if(dir==='D') this._sideSign=1; else this._sideSign=(Math.random()<.5?-1:1);
@@ -1435,6 +1461,16 @@ class Wrestler{
     Camera.cinematic(MOVES.finisher.dur);
     announce('FINISHER!', 1.0, '#ffcb2e');
   }
+  // L while free: brace to catch a strike. Beats strikes, loses to grapples.
+  doBlock(){
+    if(!this.canAct()) return;
+    this.faceFoe(); this.setState(S.BLOCK,0.38);
+  }
+  _updBlock(dt){
+    const p=this.mesh.userData.parts;
+    p.lArm.rotation.set(-1.9,0,0.5); p.rArm.rotation.set(-1.9,0,-0.5); p.torso.rotation.x=-0.08;
+    if(this.t>=this.dur) this.setState(S.IDLE);
+  }
   doTaunt(){
     if(!this.canAct()) return;
     this.faceFoe(); this.setState(S.TAUNT,1.2);
@@ -1458,11 +1494,16 @@ class Wrestler{
     // else: the move continues uninterrupted
   }
   _doReversal(att){
-    // roles flip — the defender (this) now throws the attacker
+    // roles flip — the defender (this) now throws the attacker. The counter fits what was
+    // countered: weak grapples get arm-dragged or kneed, strong ones get dropped or DDT'd.
+    const strong=att.move&&(att.move.type==='strong');
+    const opts=strong?[MOVES.reversal,MOVES.revddt]:[MOVES.revarmdrag,MOVES.revknee];
+    const rev=opts[Math.floor(Math.random()*opts.length)];
     att.move=null;
-    this.move=MOVES.reversal; this.moveHit=false; this._sideSign=1;
-    this.setState(S.GRAPPLE,MOVES.reversal.dur);
-    att.setState(S.GRABBED,MOVES.reversal.dur); att.grappledBy=this;
+    this.tieRear=false; this.tieFree=false;
+    this.move=rev; this.moveHit=false; this._sideSign=Math.random()<.5?-1:1;
+    this.setState(S.GRAPPLE,rev.dur);
+    att.setState(S.GRABBED,rev.dur); att.grappledBy=this;
     att.reverseTimer=0; att.usedReverse=true; // no reversal-of-reversal
     this.faceFoe();
     announce('REVERSAL!',0.9,'#7fffd4'); Audio.pop(1.0); flashFx();
@@ -1525,6 +1566,7 @@ class Wrestler{
       case S.WHIP:  this._updWhip(dt); break;
       case S.WHIPPED: this._updWhipped(dt); break;
       case S.WHIFF: this._updWhiff(dt); break;
+      case S.BLOCK: this._updBlock(dt); break;
     }
 
     // integrate movement (only in free states)
@@ -1613,7 +1655,7 @@ class Wrestler{
         }
       } else if(this.distToFoe()<=STRIKE_RANGE && !this.foe.downed && this.foe.invuln<=0){
         Audio.hit();
-        this.foe._takeStrike(this, 3.5*this.stats.power);
+        this.foe._takeStrike(this, 2.2*this.stats.power);
         this.gainSpirit(3);
       }
     }
@@ -1676,7 +1718,7 @@ class Wrestler{
       foe.downTime=downLen; foe.setState(S.DOWN,0); foe.usedReverse=false;
       foe.finisherDazed = (move.type==='fin');
       // roll-up: straight into a cover. It only steals a win from someone already worn down.
-      if(end==='pin'){ foe.pinBonus=foe.hp<50?1.5:1.1; this.startPin(); }
+      if(end==='pin'){ foe.pinBonus=foe.hp<35?1.25:1.0; this.startPin(); }
       checkKO();
     }
   }
@@ -1741,7 +1783,7 @@ class Wrestler{
     // passive drift toward the attacker
     this.subVal=clamp(this.subVal+0.04*dt + (this.spirit/100)*0.02*dt, 0, 1);
 
-    if(this.subVal>=1 && foe.hp<55){ // tap only if hurt enough
+    if(this.subVal>=1 && foe.hp<30){ // tap only if badly worn down - early holds just wear them out
       hideStruggle(); endMatch(this, foe, 'SUBMISSION'); return;
     }
     if(this.subVal>=1){ this.subVal=0.85; } // cinch maxed but not hurt enough -> hold
@@ -1751,7 +1793,7 @@ class Wrestler{
       foe.mesh.rotation.x=-Math.PI/2; foe.grappledBy=null; return;
     }
     // light tick damage while held
-    foe.hp=clamp(foe.hp-3*dt,0,100); updateHpUI();
+    foe.hp=clamp(foe.hp-1.4*dt/foe.stats.tough,0,100); updateHpUI();
     updateStruggleUI(this.subVal);
   }
   _poseWin(dt){
@@ -1763,6 +1805,13 @@ class Wrestler{
   /* ---- being hit ---- */
   _takeStrike(att, dmg){
     if(this.state===S.GRABBED) return;
+    if(this.state===S.BLOCK){
+      // caught it: no damage, the striker recoils, momentum swings to the blocker
+      att.setState(S.HIT,0.35); att.vx=-Math.sin(att.face)*2; att.vz=-Math.cos(att.face)*2;
+      this.gainSpirit(5); this.setState(S.IDLE);
+      announce('BLOCKED',0.5,'#9fe8ff'); Audio.pop(0.4);
+      return;
+    }
     this.hp=clamp(this.hp-dmg/this.stats.tough,0,100); updateHpUI();
     this.stagger+=30;
     // knockback
@@ -1777,7 +1826,8 @@ class Wrestler{
     }
   }
   _takeMove(att, dmg, impact){
-    dmg*=0.72;   // AKI matches build over minutes, not a handful of slams
+    // AKI matches build over minutes, not a handful of slams; finishers keep their punch
+    dmg*= impact>=1.6 ? 0.8 : 0.36;
     this.hp=clamp(this.hp-dmg/this.stats.tough,0,100); updateHpUI();
     this.spirit=clamp(this.spirit-dmg*0.5,0,100); updateSpiritUI();   // eating moves kills momentum
     Audio.thump(impact); shake(impact*0.5); hitStop(impact*60); Audio.pop(0.6+impact*0.3);
@@ -1808,7 +1858,7 @@ function updateAI(ai,dt){
       ai.ai.mashCd=rand(0.12,0.2);
       // same mash curve as the human: a fresh wrestler kicks out hard, a hurt one barely stirs
       let gain=mashValue(ai.hp);
-      if(ai.finisherDazed) gain*=0.2; // still reeling from the finisher - the cover sticks
+      if(ai.finisherDazed) gain*=0.7; // reeling from the finisher: only a healthy wrestler kicks out
       if(ai.pinBonus>1) gain*=0.8;    // caught in a roll-up
       ai.mash+=gain; // pushes toward escape
     }
@@ -1883,6 +1933,12 @@ function updateAI(ai,dt){
   }
   ai.ai.rearTry=undefined;
 
+  // read an incoming strike and block it
+  if(foe.state===S.STRIKE && !foe._lariat && foe.t<foe.dur*0.3 && dist<=STRIKE_RANGE+0.3 && ai.ai.blockRoll!==foe){
+    ai.ai.blockRoll=foe;                       // one roll per strike
+    if(Math.random()<0.3){ ai.doBlock(); return; }
+  }
+  if(foe.state!==S.STRIKE) ai.ai.blockRoll=null;
   // stuff a slow strong lunge with a quick strike
   if(foe.state===S.GRAP_START && foe.tieKind==='strong' && dist<=STRIKE_RANGE+0.3 && Math.random()<0.5*ai.aggression){
     ai.doStrike(); return;
@@ -1897,7 +1953,7 @@ function updateAI(ai,dt){
   } else {
     // in range — decide an action on a cooldown
     if(ai.ai.decisionCd<=0){
-      ai.ai.decisionCd=rand(0.4,0.9)*(1.4-ai.aggression);
+      ai.ai.decisionCd=rand(0.55,1.1)*(1.45-ai.aggression);
       const r=Math.random();
       if(r<0.38){ ai.doStrike(); }
       else if(r<0.72 || ai.stamina<=30){ ai.doGrapple('J',''); }   // weak tie-up
@@ -2099,7 +2155,7 @@ function handlePlayerInput(dt){
     return;
   }
   if(p.state===S.TIE_DEF||p.state===S.GRABBED){ if(justPressed['l']) p.attemptReverse(); return; }
-  if(p.state===S.PIN_DEF){ if(justPressed[' ']||justPressed['l']||justPressed['j']||justPressed['k']) p.mash+=mashValue(p.hp)*(p.finisherDazed?0.45:1); return; }
+  if(p.state===S.PIN_DEF){ if(justPressed[' ']||justPressed['l']||justPressed['j']||justPressed['k']) p.mash+=mashValue(p.hp)*(p.finisherDazed?0.7:1); return; }
   if(p.state===S.SUB_DEF){ if(justPressed['l']||justPressed[' ']) p.grappledBy.subVal=clamp(p.grappledBy.subVal-0.07,0,1); return; }
   if(p.state===S.SUB_ATK){ if(justPressed['k']||justPressed[' ']) p.subVal=clamp(p.subVal+0.07,0,1); return; }
   if(!p.canAct()) return;
@@ -2123,6 +2179,7 @@ function handlePlayerInput(dt){
   if(justPressed['k']){ if(!p.runnerCounter('K')) p.doGrapple('K', dirFromKeys()); }
   if(justPressed['f']) p.doFinisher();
   if(justPressed['t']) p.doTaunt();
+  if(justPressed['l']) p.doBlock();
 }
 
 /* ---------- GAME FLOW ---------- */
@@ -2144,7 +2201,7 @@ function startMatch(){
   $('p1name').textContent=P1.name; $('p2name').textContent=P2.name;
   P1.hp=P2.hp=100; P1.spirit=P2.spirit=0; updateHpUI(); updateSpiritUI();
   hpTrail.p1=hpTrail.p2=100;
-  hideScreens(); GAME.state='intro';
+  hideScreens(); GAME.state='intro'; document.body.classList.remove('menu');
   announce(pc.name+'  VS  '+rc.name,1.4,'#ffcb2e'); Audio.bell();
   setTimeout(()=>{ if(GAME.state==='intro'||GAME.state==='match') announce('FIGHT!',0.9,'#ffcb2e'); },900);
   setTimeout(()=>{ if(GAME.state==='intro') GAME.state='match'; }, 800);
@@ -2193,7 +2250,7 @@ function loop(){
     if(HITSTOP>0){
       HITSTOP-=dt;               // freeze the sim for weight, but keep camera shake alive
     } else if(GAME.state==='match'){
-      handlePlayerInput(dt);
+      if(GAME.cpuVsCpu) updateAI(P1,dt); else handlePlayerInput(dt);   // CPU vs CPU: balance testing
       updateAI(P2,dt);
       P1.update(dt); P2.update(dt);
       separateBodies();
@@ -2228,7 +2285,7 @@ function wireUI(){
   $('howBtn').onclick=()=>showScreen('howto');
   $('howBack').onclick=()=>showScreen('title');
   $('rematchBtn').onclick=()=>startMatch();
-  $('menuBtn').onclick=()=>{ GAME.state='title'; showScreen('title'); };
+  $('menuBtn').onclick=()=>{ GAME.state='title'; document.body.classList.add('menu'); showScreen('title'); };
   document.querySelectorAll('.qbtn').forEach(b=>{
     b.onclick=()=>{
       document.querySelectorAll('.qbtn').forEach(x=>x.classList.remove('sel')); b.classList.add('sel');
