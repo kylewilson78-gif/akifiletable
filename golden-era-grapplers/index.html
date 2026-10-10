@@ -1,0 +1,2321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Golden Era Grapplers</title>
+<style>
+  /* ===========================================================
+     N64-FLAVORED HUD STYLING
+     The "signature" of this UI is deliberate late-90s arcade
+     wrestling: Impact/Arial Black type, glossy beveled energy
+     bars, hard shadows, and an intentionally low-res 3D buffer
+     scaled up for that chunky cartridge look.
+     =========================================================== */
+  :root{
+    --gold:#ffcb2e; --gold2:#ff8a00;
+    --blue:#2a6cff; --blue2:#0d2b66;
+    --red:#ff3b3b; --red2:#7a0d0d;
+    --ink:#0a0a14;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; padding:0; height:100%; overflow:hidden; background:#05050c; }
+  body{ font-family:Impact,"Arial Narrow Bold","Haettenschweiler",sans-serif; color:#fff; }
+
+  #game{ position:fixed; inset:0; }
+  /* subtle edge darkening so the lit ring reads as the focal point */
+  #vignette{ position:fixed; inset:0; z-index:9; pointer-events:none;
+    background:radial-gradient(ellipse 75% 75% at 50% 46%, rgba(0,0,0,0) 52%, rgba(0,0,0,.55) 100%); }
+  canvas{
+    display:block; width:100% !important; height:100% !important;
+    image-rendering:auto; /* N64 hardware filtered its low-res output; hard pixels read as PS1 */
+  }
+
+  /* ---------- HUD ---------- */
+  #hud{ position:absolute; inset:0; pointer-events:none; z-index:10; }
+  body.menu #hud{ display:none; }
+  /* cartridge-style HUD: name plates and spirit meters along the bottom, no big
+     health bars hogging the top of the screen */
+  .nameplate{
+    position:absolute; bottom:26px; width:34%; max-width:380px;
+    display:flex; flex-direction:column; gap:5px;
+  }
+  #p1plate{ left:18px; align-items:flex-start; }
+  #p2plate{ right:18px; align-items:flex-end; }
+  .pname{
+    font-size:clamp(17px,2.9vw,28px); letter-spacing:1px; font-style:italic;
+    padding:2px 22px 1px 14px; transform:skewX(-14deg);
+    background:linear-gradient(#3d7bff,#1238a8); border:2px solid #000; border-radius:3px;
+    text-shadow:2px 2px 0 #000; box-shadow:3px 3px 0 rgba(0,0,0,.55);
+  }
+  #p2plate .pname{ background:linear-gradient(#ff4a4a,#a01212); padding:2px 14px 1px 22px; }
+  .pname span{ display:inline-block; transform:skewX(14deg); }
+  @media (pointer:coarse){ .nameplate{ top:12px; bottom:auto; } }
+  .barwrap{
+    width:100%; height:20px; transform:skewX(-14deg); background:linear-gradient(#1a1a26,#0a0a12);
+    border:2px solid #000; border-radius:4px; overflow:hidden;
+    box-shadow:0 2px 0 rgba(255,255,255,.08) inset, 0 3px 6px rgba(0,0,0,.5);
+    position:relative;
+  }
+  .bar{
+    height:100%; width:100%; transition:width .12s linear;
+    background-image:linear-gradient(rgba(255,255,255,.45),rgba(255,255,255,0) 45%,rgba(0,0,0,.25));
+  }
+  .hp{ background-color:#2ecc40; position:relative; z-index:2; }
+  /* lagging damage trail: drains after the green bar drops, so big moves visibly carve a chunk */
+  .hptrail{ position:absolute; left:0; top:0; height:100%; width:100%; background:#b8202a; z-index:1; }
+  #p2plate .hptrail{ left:auto; right:0; }
+  .barwrap.hpw{ height:7px; border-width:1px; }
+  .barwrap.small{ height:15px; }
+  /* segment ticks over the spirit meter */
+  .barwrap.small::after{ content:''; position:absolute; inset:0; pointer-events:none;
+    background:repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), rgba(0,0,0,.55) calc(10% - 2px) 10%); }
+  #p2plate .bar{ margin-left:auto; }
+  .spirit{ background-color:#3d8bff; }
+  .spirit.full{ animation:spfull .28s infinite alternate; }
+  @keyframes spfull{ from{ background-color:#ffcb2e; } to{ background-color:#ff3b3b; } }
+  .barlabel{
+    position:absolute; right:6px; top:50%; transform:translateY(-50%);
+    font-size:11px; color:#000; text-shadow:0 1px 0 rgba(255,255,255,.4);
+    letter-spacing:1px;
+  }
+  .spiritrow{ display:flex; align-items:center; gap:8px; width:100%; }
+  #p2plate .spiritrow{ flex-direction:row-reverse; }
+  .fintag{
+    font-size:clamp(14px,2.2vw,20px); letter-spacing:3px; color:var(--gold); font-style:italic;
+    text-shadow:0 0 8px var(--gold2), 2px 2px 0 #000; opacity:0;
+    animation:fpulse .7s infinite alternate;
+  }
+  .fintag.on{ opacity:1; }
+  @keyframes fpulse{ from{ filter:brightness(1);} to{ filter:brightness(1.6);} }
+
+  /* center announce + count */
+  #announce{
+    position:absolute; top:23%; left:50%; transform:translateX(-50%) scale(1);
+    font-size:clamp(30px,7vw,72px); letter-spacing:3px; text-align:center;
+    text-shadow:4px 4px 0 #000, 0 0 24px rgba(255,160,0,.5);
+    opacity:0; transition:opacity .15s; white-space:nowrap;
+  }
+  #count{
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    font-size:clamp(80px,22vw,220px); color:#fff; opacity:0;
+    text-shadow:6px 6px 0 #000, 0 0 40px rgba(255,255,255,.4);
+  }
+  .pop{ animation:pop .35s ease-out; }
+  @keyframes pop{ 0%{ transform:translate(-50%,-50%) scale(.3); opacity:0;} 40%{ opacity:1;} 100%{ transform:translate(-50%,-50%) scale(1.4); opacity:0;} }
+
+  /* struggle meter (pin / submission) */
+  #struggle{
+    position:absolute; bottom:24%; left:50%; transform:translateX(-50%);
+    width:min(70%,460px); display:none; flex-direction:column; align-items:center; gap:8px;
+  }
+  #struggle .tag{ font-size:clamp(16px,3vw,24px); letter-spacing:2px; text-shadow:3px 3px 0 #000; }
+  #struggleBarWrap{
+    width:100%; height:26px; border:3px solid #000; border-radius:6px; overflow:hidden;
+    background:#111; box-shadow:0 4px 10px rgba(0,0,0,.6);
+  }
+  #struggleBar{ height:100%; width:50%; background:linear-gradient(90deg,#2ecc40,#a6ff00); transition:width .06s linear; }
+
+  /* control hint footer */
+  #hint{
+    position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    font-family:Arial,sans-serif; font-weight:bold; font-size:11px; letter-spacing:.5px;
+    color:rgba(255,255,255,.55); text-align:center; text-shadow:0 1px 2px #000;
+    padding:0 10px; max-width:96%;
+  }
+
+  /* ---------- OVERLAYS ---------- */
+  .screen{
+    position:absolute; inset:0; z-index:30; display:none;
+    flex-direction:column; align-items:center;
+    background:radial-gradient(ellipse at center, rgba(20,20,45,.78), rgba(2,2,8,.96));
+    text-align:center; padding:24px; overflow-y:auto; -webkit-overflow-scrolling:touch;
+  }
+  .screen.on{ display:flex; }
+  /* centered when it fits, scrollable from the top when it doesn't
+     (justify-content:center clips both ends of an overflowing column) */
+  .screen::before,.screen::after{ content:''; flex:1 0 0; }
+  .screen>*{ flex-shrink:0; }
+  /* phones in landscape: compact title so START is on screen without scrolling */
+  @media (max-height:500px){
+    .screen{ padding:10px 16px; }
+    .logo{ font-size:clamp(26px,9vh,44px) !important; }
+    .logo small{ font-size:.42em; }
+    .presents,.tagline,.soon{ display:none; }
+    .panel{ padding:8px 14px; margin-top:6px; }
+    .opt{ margin:4px 0; }
+    .roster{ margin-top:5px; gap:6px; }
+    .rcard{ padding:5px 3px 4px; }
+    .rcard .rdot{ width:16px; height:16px; margin-bottom:3px; }
+    .rcard .rs{ display:none; }
+    .rstats{ margin-top:4px; }
+    .row .btn{ padding:8px 22px; font-size:18px; margin:6px 6px 0; }
+  }
+  .logo{
+    font-size:clamp(34px,9vw,92px); line-height:.92; letter-spacing:2px;
+    background:linear-gradient(#fff 30%,var(--gold) 55%,var(--gold2));
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    text-shadow:0 4px 0 rgba(0,0,0,.35); filter:drop-shadow(0 6px 14px rgba(0,0,0,.6));
+    -webkit-text-stroke:2px #1a1206;
+  }
+  .logo small{
+    display:block; font-size:clamp(14px,3.2vw,26px); letter-spacing:6px;
+    -webkit-text-stroke:1px #000; color:#fff; background:none; margin-top:6px;
+    filter:none; text-shadow:2px 2px 0 #000;
+  }
+  .presents{
+    font-family:Arial,sans-serif; font-weight:bold; letter-spacing:4px; text-transform:uppercase;
+    font-size:clamp(11px,2.4vw,15px); color:#6ea8ff; margin-bottom:12px; opacity:.92;
+    text-shadow:0 0 8px rgba(60,120,255,.55), 2px 2px 0 #000;
+  }
+  .presents .dot{ color:#ff3b3b; text-shadow:0 0 8px rgba(255,60,60,.7); }
+  .presents span{ color:#fff; font-style:italic; letter-spacing:2px; text-transform:none; opacity:.85; }
+  .tagline{ margin:14px 0 26px; font-family:Arial,sans-serif; font-weight:bold;
+    color:#b9c4ff; letter-spacing:1px; font-size:clamp(12px,2.4vw,16px); }
+  .btn{
+    pointer-events:auto; cursor:pointer; border:none; margin:7px;
+    font-family:Impact,sans-serif; font-size:clamp(18px,3.6vw,26px); letter-spacing:2px;
+    color:#fff; padding:14px 34px; border-radius:8px;
+    background:linear-gradient(var(--blue),var(--blue2));
+    box-shadow:0 5px 0 #06102e, 0 8px 14px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.35);
+    transition:transform .06s, box-shadow .06s; text-shadow:2px 2px 0 rgba(0,0,0,.4);
+  }
+  .btn:hover{ filter:brightness(1.1); }
+  .btn:active{ transform:translateY(4px); box-shadow:0 1px 0 #06102e, 0 3px 8px rgba(0,0,0,.5); }
+  .btn.gold{ background:linear-gradient(var(--gold),var(--gold2)); color:#2a1500; box-shadow:0 5px 0 #6b3a00,0 8px 14px rgba(0,0,0,.5),inset 0 2px 0 rgba(255,255,255,.5); text-shadow:none; }
+  .btn.ghost{ background:linear-gradient(#3a3a4a,#1e1e2a); box-shadow:0 5px 0 #0c0c14,0 8px 14px rgba(0,0,0,.5),inset 0 2px 0 rgba(255,255,255,.2); }
+  .row{ display:flex; flex-wrap:wrap; align-items:center; justify-content:center; }
+
+  .panel{
+    background:rgba(8,8,18,.7); border:2px solid rgba(255,255,255,.12);
+    border-radius:12px; padding:18px 22px; margin-top:10px; max-width:560px;
+  }
+  .opt{ margin:10px 0; font-family:Arial,sans-serif; font-weight:bold; color:#cfd6ff; }
+  .swatches{ display:flex; gap:8px; justify-content:center; margin-top:8px; }
+  .sw{ width:34px; height:34px; border-radius:6px; cursor:pointer; pointer-events:auto;
+       border:3px solid rgba(255,255,255,.25); }
+  .sw.sel{ border-color:#fff; transform:scale(1.12); }
+  .roster{ display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:10px; }
+  .rcard{ pointer-events:auto; cursor:pointer; background:#141426; border:2px solid rgba(255,255,255,.18);
+    border-radius:8px; padding:8px 4px 7px; text-align:center; font-family:Impact,sans-serif; color:#fff; }
+  .rcard .rdot{ width:26px; height:26px; border-radius:50%; margin:0 auto 5px; border:2px solid #000; }
+  .rcard .rn{ font-size:13px; letter-spacing:.5px; line-height:1.05; }
+  .rcard .rs{ font-family:Arial,sans-serif; font-size:9px; color:#9aa3c8; margin-top:3px; }
+  .rcard.sel{ border-color:var(--gold); background:#2a2410; box-shadow:0 0 12px rgba(255,203,46,.45); }
+  .rstats{ margin-top:9px; font-size:12px; color:#cfd6ff; letter-spacing:1px; min-height:15px; }
+  @media (max-width:520px){ .roster{ grid-template-columns:repeat(3,1fr); } }
+  .qbtn{ pointer-events:auto; cursor:pointer; font-family:Impact,sans-serif; letter-spacing:1px;
+    border:2px solid rgba(255,255,255,.2); background:#1a1a2a; color:#fff;
+    padding:6px 16px; border-radius:6px; margin:0 4px; font-size:16px; }
+  .qbtn.sel{ background:var(--gold); color:#1a1000; border-color:#fff; }
+
+  .howcols{ display:grid; grid-template-columns:1fr 1fr; gap:6px 26px; text-align:left;
+    font-family:Arial,sans-serif; font-size:clamp(12px,2.5vw,15px); margin-top:6px; }
+  .howcols b{ color:var(--gold); font-family:Impact,sans-serif; letter-spacing:1px;
+    display:inline-block; min-width:92px; }
+  .howcols .full{ grid-column:1 / -1; color:#9fb0ff; margin-top:6px; }
+  @media (max-width:560px){ .howcols{ grid-template-columns:1fr; } }
+
+  #endTitle{ font-size:clamp(30px,8vw,80px); letter-spacing:3px; text-shadow:5px 5px 0 #000; }
+  #endSub{ font-family:Arial,sans-serif; font-weight:bold; color:#cfd6ff; margin:8px 0 18px; }
+
+  .soon{ position:absolute; bottom:16px; right:16px; font-family:Arial,sans-serif;
+    font-size:11px; color:rgba(255,255,255,.4); letter-spacing:1px; }
+
+  /* ---------- TOUCH CONTROLS ---------- */
+  #touch{ position:absolute; inset:0; z-index:15; display:none; pointer-events:none; }
+  #touch.on{ display:block; }
+  #stick{
+    position:absolute; left:18px; bottom:18px; width:128px; height:128px; border-radius:50%;
+    background:rgba(255,255,255,.06); border:2px solid rgba(255,255,255,.18);
+    pointer-events:auto; touch-action:none;
+  }
+  #nub{ position:absolute; left:50%; top:50%; width:54px; height:54px; margin:-27px;
+    border-radius:50%; background:rgba(255,255,255,.35); border:2px solid #fff; }
+  #pad{ position:absolute; right:10px; bottom:14px; width:230px; height:200px;
+    pointer-events:none; }
+  .tb{
+    position:absolute; width:64px; height:64px; border-radius:50%; pointer-events:auto;
+    font-family:Impact,sans-serif; font-size:13px; color:#fff; letter-spacing:.5px;
+    border:2px solid rgba(0,0,0,.4); display:flex; align-items:center; justify-content:center;
+    box-shadow:0 4px 0 rgba(0,0,0,.4), inset 0 2px 0 rgba(255,255,255,.3); text-shadow:1px 1px 0 #000;
+    user-select:none; touch-action:none; text-align:center; line-height:1;
+  }
+  .tb:active{ transform:translateY(3px); }
+  #tStrike{ right:84px; bottom:120px; background:#444; }
+  #tLight { right:150px; bottom:64px;  background:linear-gradient(#36c,#149); }
+  #tStrong{ right:78px;  bottom:50px;  background:linear-gradient(#c33,#811); }
+  #tRev   { right:8px;   bottom:108px; background:linear-gradient(#3a9,#175); width:56px; height:56px; }
+  #tFin   { right:12px;  bottom:40px;  background:linear-gradient(var(--gold),var(--gold2)); color:#201400; width:56px; height:56px; }
+  #tTaunt { right:152px; bottom:140px; background:#555; width:52px; height:52px; font-size:11px; }
+</style>
+</head>
+<body class="menu">
+<div id="game"></div>
+<div id="vignette"></div>
+
+<!-- ============ HUD ============ -->
+<div id="hud">
+  <div class="nameplate" id="p1plate">
+    <div class="fintag" id="p1fin">SPECIAL!</div>
+    <div class="pname"><span id="p1name">PLAYER</span></div>
+    <div class="barwrap small"><div class="bar spirit" id="p1sp" style="width:0%"></div></div>
+    <div class="barwrap hpw"><div class="hptrail" id="p1trail"></div><div class="bar hp" id="p1hp"></div></div>
+  </div>
+
+  <div class="nameplate" id="p2plate">
+    <div class="fintag" id="p2fin">SPECIAL!</div>
+    <div class="pname"><span id="p2name">RIVAL</span></div>
+    <div class="barwrap small"><div class="bar spirit" id="p2sp" style="width:0%"></div></div>
+    <div class="barwrap hpw"><div class="hptrail" id="p2trail"></div><div class="bar hp" id="p2hp"></div></div>
+  </div>
+
+  <div id="announce"></div>
+  <div id="count"></div>
+
+  <div id="struggle">
+    <div class="tag" id="struggleTag">KICK OUT! — MASH!</div>
+    <div id="struggleBarWrap"><div id="struggleBar"></div></div>
+  </div>
+
+  <div id="hint">J/K tie-up → J/K + dir: move · L + dir: Irish whip · L: reverse/block · SPACE strike/pin · F special</div>
+</div>
+
+<!-- ============ TOUCH ============ -->
+<div id="touch">
+  <div id="stick"><div id="nub"></div></div>
+  <div id="pad">
+    <div class="tb" id="tTaunt">TAUNT</div>
+    <div class="tb" id="tStrike">STR<br>IKE</div>
+    <div class="tb" id="tLight">WEAK</div>
+    <div class="tb" id="tStrong">STRONG</div>
+    <div class="tb" id="tRev">REV<br>WHIP</div>
+    <div class="tb" id="tFin">FIN</div>
+  </div>
+</div>
+
+<!-- ============ TITLE ============ -->
+<div class="screen on" id="title">
+  <div class="presents"><span class="dot">◉</span> COLISEUM VIDEO <span>presents</span></div>
+  <div class="logo">GOLDEN ERA<small>GRAPPLERS</small></div>
+  <div class="tagline">VHS-era WWF energy meets N64 low-poly — core engine prototype</div>
+
+  <div class="panel">
+    <div class="opt">CHOOSE YOUR WRESTLER
+      <div class="roster" id="roster"></div>
+      <div class="rstats" id="rstats"></div>
+    </div>
+    <div class="opt">GRAPHICS
+      <span class="qbtn" data-q="0">LOW</span>
+      <span class="qbtn sel" data-q="1">MED</span>
+      <span class="qbtn" data-q="2">HIGH</span>
+    </div>
+  </div>
+
+  <div class="row">
+    <button class="btn gold" id="startBtn">START MATCH</button>
+    <button class="btn ghost" id="howBtn">HOW TO PLAY</button>
+  </div>
+  <div class="soon">Career · CAW · Clash in the Coliseum — coming next</div>
+</div>
+
+<!-- ============ HOW TO PLAY ============ -->
+<div class="screen" id="howto">
+  <div class="logo" style="font-size:clamp(26px,6vw,52px)">HOW TO PLAY</div>
+  <div class="panel">
+    <div class="howcols">
+      <div><b>WASD</b> Move around the ring</div>
+      <div><b>SHIFT</b> Run</div>
+      <div><b>SPACE</b> Strike (also PIN a downed rival)</div>
+      <div><b>T</b> Taunt — builds spirit, leaves you open</div>
+      <div><b>J</b> Weak tie-up (fast — beats strikes)</div>
+      <div><b>K</b> Strong tie-up (slow — strikes stuff it)</div>
+      <div class="full">LOCKED UP? Now pick the move — <b>J</b> or <b>K</b> + a direction. Every tie-up has its own moves. <b>L</b> + a direction whips them into the ropes; meet them coming back with <b>SPACE</b> (clothesline), <b>J</b> (back body drop) or <b>K</b> (powerslam).</div>
+      <div><b>L</b> Reverse — the instant a move starts. Press early and you're locked out! Free-standing, <b>L</b> blocks a strike.</div>
+      <div><b>F</b> Special (meter full, or from a tie-up)</div>
+      <div class="full">GROGGY — chain strikes or use weak holds (knee lifts, atomic drop) and they wobble, unable to reverse. Walk behind a groggy rival for REAR moves: German suplex, school-boy roll-up.</div>
+      <div class="full">ON THE MAT — grapple at the HEAD: <b>J</b> pick them up groggy, <b>K</b> chinlock. At the LEGS: <b>J</b> stomps, <b>K</b> leg lock. <b>SPACE</b> covers. Momentum matters: the wrestler with more spirit wins more reversals.</div>
+    </div>
+  </div>
+  <button class="btn" id="howBack">BACK</button>
+</div>
+
+<!-- ============ MATCH END ============ -->
+<div class="screen" id="end">
+  <div id="endTitle">WINNER</div>
+  <div id="endSub"></div>
+  <div class="row">
+    <button class="btn gold" id="rematchBtn">REMATCH</button>
+    <button class="btn ghost" id="menuBtn">MAIN MENU</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ===================================================================
+   GOLDEN ERA GRAPPLERS  —  core wrestling engine prototype
+   -------------------------------------------------------------------
+   No physics library is used on purpose. AKI's signature "weight"
+   came from hand-tuned animation timing, hit-stop, and knockback —
+   NOT from a ragdoll solver. So everything here is a deterministic
+   state machine with procedural keyframe animation, which gives us
+   tight, readable, satisfying grappling. Sections:
+     1. Utilities & config
+     2. Audio engine (WebAudio crowd + SFX, zero asset files)
+     3. Scene / arena / lights
+     4. Wrestler factory (low-poly primitives) + posing helpers
+     5. Move table + throw animation system
+     6. Wrestler class: state machine, actions, combat resolution
+     7. AI controller
+     8. Pins, submissions, momentum, finishers
+     9. Camera director + HUD + input + game flow loop
+   =================================================================== */
+
+(function(){
+'use strict';
+
+/* ---------- 1. UTILITIES & CONFIG ---------- */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const rand=(a,b)=>a+Math.random()*(b-a);
+const easeOut=t=>1-Math.pow(1-t,3);
+const easeIn=t=>t*t*t;
+const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+// frame-rate-independent helpers so motion feels identical at 30/60/144Hz
+const fdamp=(factor,dt)=>Math.pow(factor,dt*60);            // multiplicative damping per real second
+const smooth=(a,b,lambda,dt)=>b+(a-b)*Math.exp(-lambda*dt); // exponential ease toward b
+
+const MAT_TOP=1.0;          // y of the ring canvas surface
+const RING_LIMIT=6.0;       // how far from center wrestlers may roam
+const GRAPPLE_RANGE=1.75;   // distance to initiate a grapple
+const STRIKE_RANGE=1.55;
+
+// States
+const S={ IDLE:'idle', WALK:'walk', STRIKE:'strike', HIT:'hit', DOWN:'down',
+  GETUP:'getup', GRAPPLE:'grapple', GRABBED:'grabbed', TAUNT:'taunt',
+  PIN_ATK:'pinAtk', PIN_DEF:'pinDef', SUB_ATK:'subAtk', SUB_DEF:'subDef',
+  WIN:'win', LOSE:'lose',
+  // AKI-style grappling: lunge -> tie-up -> pick a move; groggy; Irish whip; whiffs
+  GRAP_START:'grapStart', TIE_ATK:'tieAtk', TIE_DEF:'tieDef', DAZED:'dazed',
+  WHIP:'whip', WHIPPED:'whipped', WHIFF:'whiff', BLOCK:'block' };
+const TIE_WINDOW=0.9;          // seconds the attacker has to pick a move once locked up
+const GRAP_STARTUP={weak:0.12, strong:0.28}; // strong lunges are slower: strikes can stuff them
+
+// Original golden-era archetypes. Stats are multipliers: speed (movement), power (damage
+// dealt), tough (damage taken is divided by it), spirit (meter gain).
+const ROSTER=[
+  { id:'gold', name:'CAPTAIN GOLD', style:'THE ICON', icon:'#ffcb2e',
+    skin:0xe0b088, hair:0xf2d670, trunk:0xd42020,
+    look:{hairstyle:'long',facial:'mustache',pad:0xf5d327,boot:0xf5d327,accent:0xf5d327,tape:0xf5d327},
+    stats:{speed:1.0,power:1.0,tough:1.0,spirit:1.35}, aggression:0.6 },
+  { id:'colossus', name:'THE COLOSSUS', style:'THE GIANT', icon:'#9aa0aa',
+    skin:0xd9a97e, hair:0x15100c, trunk:0x191921,
+    look:{hairstyle:'bald',facial:'beard',pad:0x191921,boot:0x111111,accent:0x191921,tights:true,bulk:1.18,scale:1.14},
+    stats:{speed:0.82,power:1.35,tough:1.25,spirit:0.85}, aggression:0.55 },
+  { id:'warpath', name:'WARPATH', style:'THE PAINTED FURY', icon:'#3a5f8f',
+    skin:0xdfae84, hair:0x14100e, trunk:0x3a5f8f,
+    look:{hairstyle:'mohawk',facepaint:'war',pad:0x141414,boot:0x141414,accent:0xd81f26,bulk:1.06},
+    stats:{speed:1.05,power:1.15,tough:1.1,spirit:0.9}, aggression:0.82 },
+  { id:'riot', name:'RIOT', style:'THE MOHAWKED MENACE', icon:'#35c422',
+    skin:0xe3b58c, hair:0x35c422, trunk:0x232228,
+    look:{hairstyle:'mohawk',facepaint:'war',pad:0x35c422,boot:0x141414,accent:0x35c422},
+    stats:{speed:1.1,power:1.1,tough:0.95,spirit:1.0}, aggression:0.78 },
+  { id:'relampago', name:'EL RELAMPAGO', style:'THE HIGH FLYER', icon:'#c026d3',
+    skin:0xc98e62, hair:0xc026d3, trunk:0xc026d3,
+    look:{hairstyle:'mask',facepaint:'mask',mask:0xc026d3,maskTrim:0xffcb2e,pad:0xffcb2e,boot:0xc026d3,accent:0xffcb2e,tights:true,bulk:0.92,scale:0.95},
+    stats:{speed:1.3,power:0.85,tough:0.85,spirit:1.15}, aggression:0.7 },
+];
+
+let QUALITY=1;              // 0 low / 1 med / 2 high
+const QHEIGHT=[360,540,760];
+
+/* ---------- 2. AUDIO ENGINE ---------- */
+const Audio={
+  ctx:null, master:null, crowdGain:null, started:false,
+  init(){
+    if(this.started) return;
+    const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    this.ctx=new AC();
+    this.master=this.ctx.createGain(); this.master.gain.value=0.6; this.master.connect(this.ctx.destination);
+    this._buildCrowd();
+    this.started=true;
+  },
+  _noiseBuf(sec){
+    const n=Math.floor(this.ctx.sampleRate*sec); const b=this.ctx.createBuffer(1,n,this.ctx.sampleRate);
+    const d=b.getChannelData(0); for(let i=0;i<n;i++) d[i]=Math.random()*2-1; return b;
+  },
+  _buildCrowd(){
+    // ambient murmur = looping brown-ish noise through a low bandpass
+    const src=this.ctx.createBufferSource(); src.buffer=this._noiseBuf(3); src.loop=true;
+    const bp=this.ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=520; bp.Q.value=0.6;
+    const lp=this.ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1400;
+    this.crowdGain=this.ctx.createGain(); this.crowdGain.gain.value=0.12;
+    src.connect(bp); bp.connect(lp); lp.connect(this.crowdGain); this.crowdGain.connect(this.master);
+    src.start();
+  },
+  setCrowd(v){ if(this.crowdGain) this.crowdGain.gain.setTargetAtTime(v,this.ctx.currentTime,0.4); },
+  pop(strength=1){ // crowd cheer swell
+    if(!this.ctx) return;
+    const src=this.ctx.createBufferSource(); src.buffer=this._noiseBuf(0.9);
+    const bp=this.ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=900; bp.Q.value=0.5;
+    const g=this.ctx.createGain(); const t=this.ctx.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.28*strength,t+0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.85);
+    src.connect(bp); bp.connect(g); g.connect(this.master); src.start(t); src.stop(t+0.9);
+  },
+  thump(strength=1){ // body impact = noise burst + low sine
+    if(!this.ctx) return; const t=this.ctx.currentTime;
+    const o=this.ctx.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(150,t);
+    o.frequency.exponentialRampToValueAtTime(45,t+0.18);
+    const og=this.ctx.createGain(); og.gain.setValueAtTime(0.6*strength,t); og.gain.exponentialRampToValueAtTime(0.001,t+0.22);
+    o.connect(og); og.connect(this.master); o.start(t); o.stop(t+0.24);
+    const n=this.ctx.createBufferSource(); n.buffer=this._noiseBuf(0.2);
+    const f=this.ctx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=900;
+    const ng=this.ctx.createGain(); ng.gain.setValueAtTime(0.4*strength,t); ng.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+    n.connect(f); f.connect(ng); ng.connect(this.master); n.start(t); n.stop(t+0.2);
+  },
+  hit(){ // light strike slap
+    if(!this.ctx) return; const t=this.ctx.currentTime;
+    const n=this.ctx.createBufferSource(); n.buffer=this._noiseBuf(0.08);
+    const f=this.ctx.createBiquadFilter(); f.type='highpass'; f.frequency.value=1200;
+    const g=this.ctx.createGain(); g.gain.setValueAtTime(0.35,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.08);
+    n.connect(f); f.connect(g); g.connect(this.master); n.start(t); n.stop(t+0.08);
+  },
+  bell(){
+    if(!this.ctx) return; let t=this.ctx.currentTime;
+    for(let i=0;i<2;i++){
+      const o=this.ctx.createOscillator(); o.type='triangle'; o.frequency.value=880;
+      const g=this.ctx.createGain(); g.gain.setValueAtTime(0.001,t); g.gain.exponentialRampToValueAtTime(0.3,t+0.01);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.5);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t+0.5); t+=0.28;
+    }
+  }
+};
+
+/* ---------- 3. SCENE / ARENA / LIGHTS ---------- */
+let renderer,scene,camera,clock;
+let crowdGroup;
+
+function initScene(){
+  const host=document.getElementById('game');
+  renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+  renderer.setClearColor(0x05050c,1);
+  // Proper gamma: three's default LinearEncoding writes uncorrected color and looks
+  // flat/muddy. sRGB output is the single biggest graphics upgrade in this pass.
+  renderer.outputEncoding=THREE.sRGBEncoding;
+  // Two overlapping spotlights + key + ambient can sum past 1.0 at ring center - exactly
+  // where grapples/pins/finishers happen. Without tone mapping that clips to a flat white
+  // blowout instead of a bright highlight, so roll it off filmically.
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=0.92;
+  host.appendChild(renderer.domElement);
+
+  scene=new THREE.Scene();
+  scene.fog=new THREE.Fog(0x05050e,30,90);
+
+  camera=new THREE.PerspectiveCamera(42,16/9,0.1,220);
+  camera.position.set(0,8,16); camera.lookAt(0,1.5,0);
+
+  clock=new THREE.Clock();
+
+  // Lights — lower ambient + stronger spotlights = arena drama and real contrast
+  scene.add(new THREE.AmbientLight(0x4a4a58,0.42));
+  const hemi=new THREE.HemisphereLight(0xdfe4f0,0x1a1a24,0.36); scene.add(hemi);
+  const key=new THREE.DirectionalLight(0xfff6e8,0.62); key.position.set(4,16,10); scene.add(key);
+  // cool rim light from behind the ring pops character silhouettes off the crowd,
+  // the broadcast-lighting trick that gives low-poly wrestlers their readable edge
+  const rim=new THREE.DirectionalLight(0x8fb8ff,0.4); rim.position.set(-3,6,-14); scene.add(rim);
+  addSpot(0xfff0d8,-8,17,6);
+  addSpot(0xe8eeff, 8,17,-4);
+
+  buildArena();
+  buildCrowd();
+  linearizeColors(scene);
+  resize();
+  window.addEventListener('resize',resize);
+}
+
+function addSpot(color,x,y,z){
+  const s=new THREE.SpotLight(color,0.5,40,Math.PI/5,0.55,1.4);
+  s.position.set(x,y,z);
+  const tgt=new THREE.Object3D(); tgt.position.set(0,1,0); scene.add(tgt); s.target=tgt;
+  scene.add(s);
+}
+
+// Phong over Lambert for a modest specular kick - N64-era wrestling games leaned on
+// smooth Gouraud shading with a visible sheen on skin/trunks, not flat matte boxes.
+function box(w,h,d,color){
+  const g=new THREE.BoxGeometry(w,h,d);
+  const m=new THREE.MeshPhongMaterial({color:color,shininess:22,specular:0x555555});
+  return new THREE.Mesh(g,m);
+}
+function cyl(rt,rb,h,color,segs){
+  const g=new THREE.CylinderGeometry(rt,rb,h,segs||10);
+  const m=new THREE.MeshPhongMaterial({color:color,shininess:22,specular:0x555555});
+  return new THREE.Mesh(g,m);
+}
+// r128 treats hex material colors as linear, then sRGB output brightens them again, so every
+// flat color renders washed out next to the (correctly decoded) canvas textures. Convert once.
+const _linearized=new WeakSet();
+function linearizeColors(root){
+  root.traverse(o=>{
+    if(!o.material) return;
+    (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{
+      if(_linearized.has(m)) return; _linearized.add(m);
+      if(m.color) m.color.convertSRGBToLinear();
+      if(m.emissive) m.emissive.convertSRGBToLinear();
+    });
+  });
+}
+// small canvas-drawn texture, fully procedural so the page stays a single self-contained file
+function makeCanvasTexture(draw,w,h){
+  w=w||512; h=h||512;
+  const c=document.createElement('canvas'); c.width=w; c.height=h;
+  draw(c.getContext('2d'),w,h);
+  const tex=new THREE.CanvasTexture(c);
+  tex.encoding=THREE.sRGBEncoding;
+  tex.anisotropy=4;
+  return tex;
+}
+function buildMatLogoTexture(){
+  return makeCanvasTexture((ctx,w,h)=>{
+    const cx=w/2, cy=h/2, r=w*0.46;
+    ctx.clearRect(0,0,w,h);
+    // starburst wedges
+    ctx.save(); ctx.translate(cx,cy);
+    for(let i=0;i<20;i++){
+      ctx.rotate(Math.PI/10);
+      ctx.fillStyle = i%2===0 ? 'rgba(255,138,0,0.20)' : 'rgba(255,255,255,0.07)';
+      ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,r*0.86,0,Math.PI/10); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    // outer rings
+    ctx.lineWidth=w*0.028; ctx.strokeStyle='#ff8a00';
+    ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+    ctx.lineWidth=w*0.01; ctx.strokeStyle='#ffcb2e';
+    ctx.beginPath(); ctx.arc(cx,cy,r*0.88,0,Math.PI*2); ctx.stroke();
+    // ribbon banner
+    ctx.save(); ctx.translate(cx,cy); ctx.rotate(-0.05);
+    ctx.fillStyle='#0a0a14';
+    ctx.fillRect(-r*0.92,-h*0.115,r*1.84,h*0.23);
+    ctx.strokeStyle='#ffcb2e'; ctx.lineWidth=w*0.01;
+    ctx.strokeRect(-r*0.92,-h*0.115,r*1.84,h*0.23);
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle='#ffcb2e';
+    ctx.font=`900 ${Math.floor(w*0.09)}px Impact, "Arial Narrow Bold", sans-serif`;
+    ctx.fillText('GOLDEN ERA',0,-h*0.05);
+    ctx.fillStyle='#fff';
+    ctx.font=`700 ${Math.floor(w*0.05)}px Impact, sans-serif`;
+    ctx.fillText('★ GRAPPLERS ★',0,h*0.065);
+    ctx.restore();
+  },512,512);
+}
+function buildApronBannerTexture(){
+  return makeCanvasTexture((ctx,w,h)=>{
+    ctx.fillStyle='#111a3a'; ctx.fillRect(0,0,w,h);
+    ctx.fillStyle='#0d1530';
+    for(let x=-h;x<w+h;x+=h*0.5){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x+h*0.25,0); ctx.lineTo(x-h*0.25,h); ctx.lineTo(x-h*0.5,h); ctx.closePath(); ctx.fill(); }
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle='#ffcb2e';
+    ctx.font=`900 ${Math.floor(h*0.34)}px Impact, "Arial Narrow Bold", sans-serif`;
+    ctx.fillText('GOLDEN ERA GRAPPLERS',w/2,h*0.46);
+    ctx.fillStyle='#6ea8ff';
+    ctx.font=`700 ${Math.floor(h*0.16)}px Impact, sans-serif`;
+    ctx.fillText('COLISEUM VIDEO PRESENTS',w/2,h*0.78);
+  },1024,256);
+}
+
+// rope sides, so a whipped wrestler visibly stretches the ropes they rebound off
+const ROPES={zn:[],zp:[],xn:[],xp:[]}, ropeKick={zn:0,zp:0,xn:0,xp:0};
+function kickRope(side,amt){ ropeKick[side]=Math.max(ropeKick[side],amt); }
+function updateRopes(dt){
+  for(const side in ROPES){
+    const k=ropeKick[side]; if(k<=0.0005 && ropeKick[side]===0) continue;
+    // springy settle: overshoot back in, then rest
+    ropeKick[side]=k>0.002?k*Math.pow(0.02,dt):0;
+    const wob=ropeKick[side]*Math.cos((1-ropeKick[side]/0.45)*9);
+    const out=side==='zn'||side==='xn'?-1:1;
+    ROPES[side].forEach(r=>{
+      if(side[0]==='z') r.position.z=out*7+out*wob; else r.position.x=out*7+out*wob;
+    });
+  }
+}
+function buildArena(){
+  // arena floor + black ringside mats
+  const floor=box(120,0.5,120,0x08080f); floor.position.y=-0.25; scene.add(floor);
+  const mats=box(25,0.06,25,0x17171d); mats.position.y=0.03; scene.add(mats);
+
+  // ring skirt / apron (top kept BELOW the mat top so the two never z-fight)
+  const skirt=box(16.5,1.5,16.5,0x101830); skirt.position.y=0.15; scene.add(skirt);
+  const trim=box(16.8,0.16,16.8,0x2a6cff); trim.position.y=0.86; scene.add(trim);
+  const bannerTex=buildApronBannerTexture();
+  const bannerMat=new THREE.MeshBasicMaterial({map:bannerTex});
+  [0,1,2,3].forEach(i=>{
+    const banner=new THREE.Mesh(new THREE.PlaneGeometry(8.5,0.85),bannerMat);
+    const a=i*Math.PI/2;
+    banner.position.set(Math.sin(a)*8.28, 0.1, Math.cos(a)*8.28);
+    banner.rotation.y=a;
+    scene.add(banner);
+  });
+
+  // canvas + center logo
+  const mat=box(14.6,0.4,14.6,0xb9b5ae); mat.position.y=0.8; mat.material.shininess=6; scene.add(mat);
+  const logoTex=buildMatLogoTexture();
+  const ringMark=new THREE.Mesh(new THREE.CircleGeometry(3.1,48),
+    new THREE.MeshBasicMaterial({map:logoTex,transparent:true,side:THREE.DoubleSide,
+      depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
+  ringMark.rotation.x=-Math.PI/2; ringMark.position.y=MAT_TOP+0.05; ringMark.renderOrder=2; scene.add(ringMark);
+
+  // steel posts with three padded turnbuckles each, angled to face the ring center
+  const postPos=[[-7,-7],[7,-7],[7,7],[-7,7]];
+  const ropeY=[0.55,1.05,1.55];
+  postPos.forEach(p=>{
+    const post=cyl(0.17,0.19,2.2,0x9aa0aa,12); post.position.set(p[0],MAT_TOP+1.0,p[1]); post.material.shininess=60; post.material.specular.setHex(0xaaaaaa); scene.add(post);
+    const cap=cyl(0.21,0.21,0.12,0x5a5f68,12); cap.position.set(p[0],MAT_TOP+2.15,p[1]); scene.add(cap);
+    const toward=Math.atan2(-p[0],-p[1]);
+    ropeY.forEach(y=>{
+      const pad=box(0.42,0.34,0.24,0x1c3fa8); pad.material.shininess=40;
+      pad.position.set(p[0]-Math.sign(p[0])*0.2,MAT_TOP+y,p[1]-Math.sign(p[1])*0.2); pad.rotation.y=toward; scene.add(pad);
+    });
+  });
+  // round ropes: red top, white middle, blue bottom, like a 90s TV ring
+  const ropeColor=[0x1f4fd8,0xf2f2f2,0xd81f26];
+  const ropeMat=ropeColor.map(col=>new THREE.MeshPhongMaterial({color:col,shininess:50,specular:0x666666}));
+  for(let i=0;i<3;i++){
+    const y=MAT_TOP+ropeY[i];
+    [-7,7].forEach(z=>{ const r=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,14,8),ropeMat[i]); r.rotation.z=Math.PI/2; r.position.set(0,y,z); scene.add(r); ROPES[z<0?'zn':'zp'].push(r); });
+    [-7,7].forEach(x=>{ const r=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,14,8),ropeMat[i]); r.rotation.x=Math.PI/2; r.position.set(x,y,0); scene.add(r); ROPES[x<0?'xn':'xp'].push(r); });
+  }
+
+  // steel ring steps at two corners
+  [[-1,1],[1,-1]].forEach(([sx,sz])=>{
+    const g=new THREE.Group();
+    for(let k=0;k<3;k++){ const st=box(1.6,0.34*(k+1),0.7,0x7c828c); st.material.shininess=55; st.position.set(0,0.17*(k+1),-k*0.7); g.add(st); }
+    g.position.set(sx*9.0,0,sz*9.0); g.rotation.y=Math.atan2(-sx,-sz)+Math.PI; scene.add(g);
+  });
+
+  // steel barricade around ringside, open where the ramp meets the ring
+  const railMat=new THREE.MeshPhongMaterial({color:0x8d939c,shininess:70,specular:0x999999});
+  const panelMat=new THREE.MeshPhongMaterial({color:0x2a2e36,shininess:20});
+  function barricade(x,z,len,alongX){
+    const panel=new THREE.Mesh(new THREE.BoxGeometry(alongX?len:0.12,1.0,alongX?0.12:len),panelMat); panel.position.set(x,0.5,z); scene.add(panel);
+    const rail=new THREE.Mesh(new THREE.BoxGeometry(alongX?len:0.2,0.12,alongX?0.2:len),railMat); rail.position.set(x,1.05,z); scene.add(rail);
+  }
+  const B=12.5;
+  barricade(0,B,2*B,true);                          // front (camera side)
+  barricade(-B,0,2*B,false); barricade(B,0,2*B,false);
+  barricade(-(B+2.2)/2,-B,B-2.2,true); barricade((B+2.2)/2,-B,B-2.2,true); // back, split for the ramp
+
+  // announce table on the left side
+  const table=box(4.5,0.9,1.3,0x101830); table.position.set(-10.6,0.45,2.5); table.rotation.y=Math.PI/2; scene.add(table);
+  const tabletop=box(4.6,0.08,1.4,0x2a6cff); tabletop.position.set(-10.6,0.92,2.5); tabletop.rotation.y=Math.PI/2; scene.add(tabletop);
+  [0.6,2.5,4.4].forEach(z=>{ const mon=box(0.08,0.4,0.55,0x111111); mon.position.set(-10.3,1.15,z); scene.add(mon); });
+
+  buildEntrance();
+  buildLightRig();
+}
+
+/* entrance: ramp, stage, light towers and an animated video wall */
+let tronTex=null, tronCtx=null, tronT=0;
+function buildEntrance(){
+  const rampLen=12, rampZ0=-8.3;
+  const ramp=box(3.4,0.8,rampLen,0x14192a); ramp.position.set(0,0.4,rampZ0-rampLen/2); scene.add(ramp);
+  [-1,1].forEach(s=>{
+    const edge=box(0.12,0.1,rampLen,0x2a6cff); edge.position.set(s*1.72,0.84,rampZ0-rampLen/2); scene.add(edge);
+  });
+  const stageZ=-23;
+  const stage=box(18,1.4,5,0x10131f); stage.position.set(0,0.7,stageZ); scene.add(stage);
+  const lip=box(18.2,0.12,0.2,0x2a6cff); lip.position.set(0,1.44,stageZ+2.5); scene.add(lip);
+
+  // video wall: canvas texture redrawn a few times a second
+  const cv=document.createElement('canvas'); cv.width=512; cv.height=288;
+  tronCtx=cv.getContext('2d');
+  tronTex=new THREE.CanvasTexture(cv); tronTex.encoding=THREE.sRGBEncoding;
+  drawTron(0);
+  const frame=box(11,6.4,0.4,0x0a0a10); frame.position.set(0,5.6,stageZ-1.9); scene.add(frame);
+  const screen=new THREE.Mesh(new THREE.PlaneGeometry(10.4,5.85),new THREE.MeshBasicMaterial({map:tronTex,fog:false}));
+  screen.position.set(0,5.6,stageZ-1.68); scene.add(screen);
+
+  // light towers either side of the screen
+  [-1,1].forEach(s=>{
+    const tower=box(0.5,9,0.5,0x3a3e48); tower.position.set(s*7.4,4.5,stageZ-1.5); scene.add(tower);
+    for(let k=0;k<4;k++){
+      const lamp=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.28,0.4,10),
+        new THREE.MeshBasicMaterial({color:k%2?0xffd27a:0x8fb8ff,fog:false}));
+      lamp.rotation.x=Math.PI/2; lamp.position.set(s*7.4,2.6+k*1.9,stageZ-1.1); scene.add(lamp);
+    }
+  });
+  const truss=box(16,0.4,0.4,0x3a3e48); truss.position.set(0,9.1,stageZ-1.5); scene.add(truss);
+}
+function drawTron(t){
+  const x=tronCtx, w=512, h=288;
+  const g=x.createLinearGradient(0,0,w,h);
+  g.addColorStop(0,'#0b1a4a'); g.addColorStop(1,'#3a0a2a');
+  x.fillStyle=g; x.fillRect(0,0,w,h);
+  // rotating starburst behind the logo
+  x.save(); x.translate(w/2,h/2); x.rotate(t*0.35);
+  for(let i=0;i<16;i++){ x.rotate(Math.PI/8); x.fillStyle=i%2?'rgba(255,170,40,.18)':'rgba(255,255,255,.05)';
+    x.beginPath(); x.moveTo(0,0); x.arc(0,0,w,0,Math.PI/8); x.closePath(); x.fill(); }
+  x.restore();
+  x.textAlign='center'; x.textBaseline='middle';
+  x.font='900 64px Impact, "Arial Black", sans-serif';
+  x.lineWidth=8; x.strokeStyle='#000'; x.strokeText('GOLDEN ERA',w/2,h*0.42);
+  x.fillStyle='#ffcb2e'; x.fillText('GOLDEN ERA',w/2,h*0.42);
+  x.font='700 30px Impact, sans-serif'; x.fillStyle='#fff'; x.fillText('★ GRAPPLERS ★',w/2,h*0.66);
+  // scanlines + a rolling bright band sell it as a 90s video wall
+  x.fillStyle='rgba(0,0,0,.22)'; for(let y=0;y<h;y+=3) x.fillRect(0,y,w,1);
+  const band=(t*60)%(h+60)-30; x.fillStyle='rgba(255,255,255,.07)'; x.fillRect(0,band,w,26);
+  if(tronTex) tronTex.needsUpdate=true;
+}
+
+/* overhead lighting truss above the ring */
+function buildLightRig(){
+  const trussMat=new THREE.MeshPhongMaterial({color:0x2c3038,shininess:30});
+  const y=12.5, s=8.5;
+  [[0,-s,true],[0,s,true],[-s,0,false],[s,0,false]].forEach(([x,z,alongX])=>{
+    const bar=new THREE.Mesh(new THREE.BoxGeometry(alongX?2*s:0.35,0.35,alongX?0.35:2*s),trussMat); bar.position.set(x,y,z); scene.add(bar);
+  });
+  for(let i=-3;i<=3;i++){
+    [-s,s].forEach(z=>{
+      const can=new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.26,0.36,10),new THREE.MeshBasicMaterial({color:0xfff2d0,fog:false}));
+      can.position.set(i*2.3,y-0.35,z); scene.add(can);
+    });
+  }
+}
+
+/* N64 crowds were flat painted cards on tiered risers, animated by swapping two frames.
+   Same trick here: two canvas frames (arms down / arms up), one shared material. */
+let crowdMat=null, crowdFrames=[], crowdT=0, CROWD_HYPE=0.1, flashes=[];
+function crowdTexture(armsUp,seed){
+  return makeCanvasTexture((ctx,w,h)=>{
+    let s=seed; const rnd=()=>{ s=(s*16807)%2147483647; return s/2147483647; };
+    ctx.fillStyle='#0c0c14'; ctx.fillRect(0,0,w,h);
+    const rows=3, perRow=18;
+    for(let r=0;r<rows;r++){
+      for(let k=0;k<perRow;k++){
+        const x=(k+0.5+(r%2)*0.5)*(w/perRow)+(rnd()-0.5)*8, base=h*(0.42+r*0.25), up=armsUp&&rnd()<0.55;
+        const shirt=`hsl(${Math.floor(rnd()*360)},${45+rnd()*35}%,${30+rnd()*30}%)`;
+        const skinL=30+rnd()*40;
+        ctx.fillStyle=shirt; ctx.fillRect(x-11,base-6,22,26);
+        ctx.fillStyle=`hsl(28,${35+rnd()*25}%,${skinL}%)`;
+        ctx.beginPath(); ctx.arc(x,base-14,8,0,Math.PI*2); ctx.fill();
+        if(up){ ctx.fillRect(x-14,base-34,5,22); ctx.fillRect(x+9,base-34,5,22); }
+        if(rnd()<0.06){ // hand-made sign
+          ctx.fillStyle='#f4f4ee'; ctx.fillRect(x-18,base-(up?52:40),36,18);
+          ctx.fillStyle=['#d81f26','#1f4fd8','#111'][Math.floor(rnd()*3)];
+          ctx.fillRect(x-14,base-(up?47:35),28,4); ctx.fillRect(x-10,base-(up?41:29),20,3);
+        }
+      }
+    }
+  },512,128);
+}
+function buildCrowd(){
+  crowdGroup=new THREE.Group(); scene.add(crowdGroup);
+  crowdFrames=[crowdTexture(false,1234),crowdTexture(true,1234)];
+  crowdFrames.forEach(t=>{ t.wrapS=THREE.RepeatWrapping; });
+  crowdMat=new THREE.MeshBasicMaterial({map:crowdFrames[0],color:0x9a9aa6});
+  const riserMat=new THREE.MeshLambertMaterial({color:0x101018});
+  const tiers=6;
+  function side(cx,cz,len,rotY,skipCenter){
+    for(let k=0;k<tiers;k++){
+      const d=k*1.5, y=k*1.15;
+      const segs=skipCenter?[[-len/2+(len/2-9)/2,len/2-9],[len/2-(len/2-9)/2,len/2-9]]:[[0,len]];
+      segs.forEach(([off,L])=>{
+        const g=new THREE.Group(); g.position.set(cx,0,cz); g.rotation.y=rotY; crowdGroup.add(g);
+        const step=new THREE.Mesh(new THREE.BoxGeometry(L,y+0.6,1.5),riserMat); step.position.set(off,(y+0.6)/2,-d); g.add(step);
+        const tex=crowdMat.map; // shared material; repeat set on geometry UVs instead
+        const geo=new THREE.PlaneGeometry(L,1.9);
+        const uv=geo.attributes.uv; for(let i=0;i<uv.count;i++) uv.setX(i,uv.getX(i)*L/9+k*0.37);
+        const card=new THREE.Mesh(geo,crowdMat); card.position.set(off,y+0.6+0.9,-d+0.2); g.add(card);
+      });
+    }
+  }
+  const R=14.2;
+  side(0, R, 2*R+6, Math.PI, false);   // behind the camera
+  side(-R,0, 2*R+6,  Math.PI/2, false);
+  side( R,0, 2*R+6, -Math.PI/2, false);
+  side(0,-R, 2*R+6, 0, true);          // far side, split around the entrance
+  // camera flashes
+  for(let i=0;i<14;i++){
+    const f=new THREE.Mesh(new THREE.PlaneGeometry(0.35,0.35),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0,fog:false,depthWrite:false}));
+    scene.add(f); flashes.push({m:f,t:Math.random()*3});
+  }
+}
+function updateCrowd(dt){
+  if(!crowdMat) return;
+  crowdT+=dt;
+  // hype drives how often the crowd pops their arms up
+  const rate=0.9-CROWD_HYPE*1.8;
+  if(crowdT>Math.max(0.18,rate)){
+    crowdT=0;
+    crowdMat.map=(crowdMat.map===crowdFrames[0]&&Math.random()<0.25+CROWD_HYPE*2.4)?crowdFrames[1]:crowdFrames[0];
+  }
+  flashes.forEach(f=>{
+    f.t-=dt;
+    if(f.t<=0){
+      const side=Math.floor(Math.random()*4), along=(Math.random()-0.5)*28, k=Math.floor(Math.random()*6);
+      const d=14.2+k*1.5, y=k*1.15+1.7;
+      const pos=[[along,y,d],[along,y,-d],[-d,y,along],[d,y,along]][side];
+      if(side===1&&Math.abs(along)<9) pos[0]=Math.sign(along||1)*(9+Math.random()*5);
+      f.m.position.set(pos[0],pos[1],pos[2]); f.m.lookAt(camera.position);
+      f.m.material.opacity=1; f.t=rand(0.6,3.2)*(1.4-CROWD_HYPE*2);
+    } else f.m.material.opacity*=Math.pow(0.0001,dt*6);
+  });
+  tronT+=dt; if(Math.floor(tronT*10)!==Math.floor((tronT-dt)*10)) drawTron(tronT);
+}
+
+function resize(){
+  const w=window.innerWidth,h=window.innerHeight;
+  const aspect=w/h;
+  const ih=QHEIGHT[QUALITY]; const iw=Math.round(ih*aspect);
+  renderer.setPixelRatio(1);
+  renderer.setSize(iw,ih,false); // false => keep CSS size (100%); buffer stays low-res & pixelated
+  camera.aspect=aspect; camera.updateProjectionMatrix();
+}
+
+/* ---------- 4. WRESTLER FACTORY + POSING ---------- */
+// Each limb is a pivot Group so we can rotate at the joint. Bodies are built from a
+// stack of tapered pieces (broad shoulders -> narrow waist -> flared hips) instead of
+// one flat box, and limbs use tapered cylinders + pad/glove/boot accents so the
+// silhouette reads as an athletic wrestler rather than a plain block figure.
+// N64-era wrestlers got their character from painted textures on low-poly, smooth-shaded
+// geometry: faces, muscle shading and attire detail live in the texture, not the mesh.
+// Everything below is drawn on canvases at runtime, so the page stays one file.
+const _texCache={};
+function cachedTex(key,draw,w,h){ if(!_texCache[key]) _texCache[key]=makeCanvasTexture(draw,w,h); return _texCache[key]; }
+function hexCss(n){ return '#'+n.toString(16).padStart(6,'0'); }
+function shadeCss(n,f){ // f<1 darkens, f>1 lightens
+  const r=clamp(Math.round(((n>>16)&255)*f),0,255), g=clamp(Math.round(((n>>8)&255)*f),0,255), b=clamp(Math.round((n&255)*f),0,255);
+  return `rgb(${r},${g},${b})`;
+}
+function skinMat(skin){ return new THREE.MeshPhongMaterial({color:skin,shininess:18,specular:0x3a2a20}); }
+function texMat(tex){ return new THREE.MeshPhongMaterial({map:tex,shininess:18,specular:0x3a2a20}); }
+
+function faceTexture(skin,hair,look){
+  return cachedTex('face'+skin+'_'+hair+'_'+look.facial+'_'+(look.facepaint||'')+'_'+(look.mask||''),(ctx,w,h)=>{
+    ctx.fillStyle=hexCss(skin); ctx.fillRect(0,0,w,h);
+    // soft shading under the brow and along the jaw gives the flat face some form
+    const gr=ctx.createLinearGradient(0,0,0,h);
+    gr.addColorStop(0,'rgba(0,0,0,0)'); gr.addColorStop(.82,'rgba(0,0,0,0)'); gr.addColorStop(1,'rgba(0,0,0,.28)');
+    ctx.fillStyle=gr; ctx.fillRect(0,0,w,h);
+    ctx.fillStyle=shadeCss(skin,.78); ctx.fillRect(w*.18,h*.36,w*.64,h*.06);
+    if(look.facepaint==='war'){
+      ctx.fillStyle='#f2f2f2'; ctx.beginPath(); ctx.moveTo(w*.12,h*.3); ctx.lineTo(w*.88,h*.3); ctx.lineTo(w*.78,h*.6); ctx.lineTo(w*.22,h*.6); ctx.closePath(); ctx.fill();
+      ctx.fillStyle='#c81e1e'; ctx.fillRect(w*.47,h*.08,w*.06,h*.6);
+    }
+    if(look.facepaint==='mask'){
+      // luchador mask covers everything but the mouth; trimmed eye holes
+      ctx.fillStyle=hexCss(look.mask); ctx.fillRect(0,0,w,h*.66);
+      ctx.fillStyle=hexCss(look.maskTrim);
+      ctx.beginPath(); ctx.moveTo(w*.5,h*.02); ctx.lineTo(w*.62,h*.3); ctx.lineTo(w*.5,h*.24); ctx.lineTo(w*.38,h*.3); ctx.closePath(); ctx.fill();
+      [[.33],[.67]].forEach(([x])=>{ ctx.beginPath(); ctx.ellipse(w*x,h*.45,w*.13,h*.09,0,0,Math.PI*2); ctx.fill(); });
+      ctx.fillStyle=hexCss(look.skin||skin); [[.33],[.67]].forEach(([x])=>{ ctx.beginPath(); ctx.ellipse(w*x,h*.45,w*.1,h*.065,0,0,Math.PI*2); ctx.fill(); });
+    }
+    // brows (hidden under a mask)
+    if(look.facepaint!=='mask'){
+      ctx.fillStyle=hexCss(hair===0xf2d670?0x9a7a30:(hair===0x35c422?0x1a1410:hair));
+      ctx.save(); ctx.translate(w*.33,h*.33); ctx.rotate(.12); ctx.fillRect(-w*.13,-h*.03,w*.26,h*.065); ctx.restore();
+      ctx.save(); ctx.translate(w*.67,h*.33); ctx.rotate(-.12); ctx.fillRect(-w*.13,-h*.03,w*.26,h*.065); ctx.restore();
+    }
+    // eyes: white, iris, highlight
+    [[.33],[.67]].forEach(([x])=>{
+      ctx.fillStyle='#f4efe6'; ctx.beginPath(); ctx.ellipse(w*x,h*.45,w*.085,h*.048,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#3a2414'; ctx.beginPath(); ctx.arc(w*x,h*.452,w*.042,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#000'; ctx.beginPath(); ctx.arc(w*x,h*.452,w*.02,0,Math.PI*2); ctx.fill();
+    });
+    // nose: shadow wedge + nostrils
+    ctx.fillStyle=look.facepaint==='mask'?shadeCss(look.mask,.7):shadeCss(skin,.74);
+    ctx.beginPath(); ctx.moveTo(w*.5,h*.47); ctx.lineTo(w*.43,h*.63); ctx.lineTo(w*.57,h*.63); ctx.closePath(); ctx.fill();
+    ctx.fillStyle=shadeCss(skin,.55); ctx.fillRect(w*.44,h*.62,w*.04,h*.02); ctx.fillRect(w*.52,h*.62,w*.04,h*.02);
+    // mouth
+    ctx.fillStyle='#5a2418'; ctx.fillRect(w*.38,h*.73,w*.24,h*.028);
+    ctx.fillStyle=shadeCss(skin,.82); ctx.fillRect(w*.4,h*.76,w*.2,h*.02);
+    // facial hair
+    const fh=hexCss(hair===0xf2d670?0xd9b850:hair);
+    if(look.facial==='mustache'){ ctx.fillStyle=fh; ctx.beginPath(); ctx.moveTo(w*.3,h*.74); ctx.quadraticCurveTo(w*.5,h*.64,w*.7,h*.74); ctx.lineTo(w*.66,h*.8); ctx.quadraticCurveTo(w*.5,h*.7,w*.34,h*.8); ctx.closePath(); ctx.fill(); }
+    if(look.facial==='goatee'){ ctx.fillStyle=fh; ctx.fillRect(w*.36,h*.68,w*.28,h*.04); ctx.fillRect(w*.42,h*.78,w*.16,h*.16); }
+    if(look.facial==='beard'){ ctx.fillStyle=fh; ctx.fillRect(w*.08,h*.62,w*.84,h*.38); ctx.fillStyle='#5a2418'; ctx.fillRect(w*.4,h*.74,w*.2,h*.03); }
+  },128,128);
+}
+// chest: pecs, sternum, side shading. Cylinder UVs wrap, front (+z) sits at u=0.5.
+function chestTexture(skin){
+  return cachedTex('chest'+skin,(ctx,w,h)=>{
+    ctx.fillStyle=hexCss(skin); ctx.fillRect(0,0,w,h);
+    const side=ctx.createLinearGradient(0,0,w,0);
+    side.addColorStop(0,'rgba(0,0,0,.35)'); side.addColorStop(.3,'rgba(0,0,0,0)'); side.addColorStop(.7,'rgba(0,0,0,0)'); side.addColorStop(1,'rgba(0,0,0,.35)');
+    ctx.fillStyle=side; ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle=shadeCss(skin,.7); ctx.lineWidth=w*.012; ctx.lineCap='round';
+    // pec undersides
+    ctx.beginPath(); ctx.moveTo(w*.375,h*.68); ctx.quadraticCurveTo(w*.43,h*.8,w*.495,h*.62); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(w*.625,h*.68); ctx.quadraticCurveTo(w*.57,h*.8,w*.505,h*.62); ctx.stroke();
+    // sternum
+    ctx.beginPath(); ctx.moveTo(w*.5,h*.25); ctx.lineTo(w*.5,h*.66); ctx.stroke();
+    // collarbone highlight
+    ctx.strokeStyle=shadeCss(skin,1.14); ctx.lineWidth=w*.01;
+    ctx.beginPath(); ctx.moveTo(w*.4,h*.18); ctx.lineTo(w*.49,h*.24); ctx.moveTo(w*.6,h*.18); ctx.lineTo(w*.51,h*.24); ctx.stroke();
+  },256,128);
+}
+function absTexture(skin){
+  return cachedTex('abs'+skin,(ctx,w,h)=>{
+    ctx.fillStyle=hexCss(skin); ctx.fillRect(0,0,w,h);
+    const side=ctx.createLinearGradient(0,0,w,0);
+    side.addColorStop(0,'rgba(0,0,0,.35)'); side.addColorStop(.32,'rgba(0,0,0,0)'); side.addColorStop(.68,'rgba(0,0,0,0)'); side.addColorStop(1,'rgba(0,0,0,.35)');
+    ctx.fillStyle=side; ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle=shadeCss(skin,.74); ctx.lineWidth=w*.009;
+    ctx.beginPath(); ctx.moveTo(w*.5,0); ctx.lineTo(w*.5,h); ctx.stroke();
+    [.3,.62].forEach(y=>{ ctx.beginPath(); ctx.moveTo(w*.44,h*y); ctx.lineTo(w*.56,h*y); ctx.stroke(); });
+  },256,64);
+}
+// trunks: waistband with a contrast stripe and a side panel
+function trunkTexture(trunk,accent){
+  return cachedTex('trunk'+trunk+'_'+accent,(ctx,w,h)=>{
+    ctx.fillStyle=hexCss(trunk); ctx.fillRect(0,0,w,h);
+    ctx.fillStyle=shadeCss(trunk,.62); ctx.fillRect(0,0,w,h*.22);
+    ctx.fillStyle='#f4f4f4'; ctx.fillRect(0,h*.22,w,h*.07);
+    ctx.fillStyle=hexCss(accent===trunk?0xf4f4f4:accent);
+    ctx.fillRect(w*.22,h*.29,w*.05,h); ctx.fillRect(w*.73,h*.29,w*.05,h);
+    // a small emblem on the front
+    ctx.fillStyle='#ffcb2e'; ctx.beginPath();
+    for(let i=0;i<10;i++){ const a=-Math.PI/2+i*Math.PI/5, r=(i%2?h*.09:h*.22); ctx.lineTo(w*.5+Math.cos(a)*r*.55,h*.62+Math.sin(a)*r); }
+    ctx.closePath(); ctx.fill();
+  },256,64);
+}
+function bootTexture(boot,accent){
+  return cachedTex('boot'+boot+'_'+accent,(ctx,w,h)=>{
+    ctx.fillStyle=hexCss(boot); ctx.fillRect(0,0,w,h);
+    ctx.fillStyle=hexCss(accent===boot?0xdddddd:accent); ctx.fillRect(0,h*.06,w,h*.1);
+    ctx.strokeStyle='#d8d8d8'; ctx.lineWidth=2; // laces on the front
+    for(let y=h*.28;y<h*.85;y+=h*.11){ ctx.beginPath(); ctx.moveTo(w*.44,y); ctx.lineTo(w*.56,y+h*.06); ctx.moveTo(w*.56,y); ctx.lineTo(w*.44,y+h*.06); ctx.stroke(); }
+  },128,64);
+}
+function wrapCyl(rt,rb,h,mat,segs){
+  // thetaStart=PI puts u=0.5 of the texture on the model's front (+z)
+  const g=new THREE.CylinderGeometry(rt,rb,h,segs||12,1,false,Math.PI,Math.PI*2);
+  return new THREE.Mesh(g,mat);
+}
+function blob(r,mat,sx,sy,sz){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(r,10,8),mat); m.scale.set(sx||1,sy||1,sz||1); return m;
+}
+
+function buildWrestler(opt){
+  const root=new THREE.Group();
+  const look=opt.look||{};
+  const skin=opt.skin||0xe0b088, trunk=opt.trunk, hair=opt.hair||0x231a12;
+  const boot=look.boot!==undefined?look.boot:0x161616;
+  const accent=opt.accent||look.accent||0xf4f4f4, pad=look.pad!==undefined?look.pad:0x161616;
+  const sk=skinMat(skin);
+  const bulk=look.bulk||1;
+
+  // torso pivots at the hips so the upper body can lean
+  const torso=new THREE.Group(); torso.position.y=0.9; root.add(torso);
+  const hips=wrapCyl(.37*bulk,.4*bulk,.3,texMat(trunkTexture(trunk,accent))); hips.position.y=-.06; hips.scale.z=.7; torso.add(hips);
+  const waist=wrapCyl(.38*bulk,.35*bulk,.26,texMat(absTexture(skin))); waist.position.y=.21; waist.scale.z=.66; torso.add(waist);
+  const chest=wrapCyl(.53*bulk,.39*bulk,.42,texMat(chestTexture(skin))); chest.position.y=.55; chest.scale.z=.62; torso.add(chest);
+  // traps + deltoids give the N64 heavyweight silhouette
+  const traps=blob(.3*bulk,sk,1.45,.5,.8); traps.position.y=.76; torso.add(traps);
+  const neck=new THREE.Mesh(new THREE.CylinderGeometry(.15,.17,.16,10),sk); neck.position.y=.82; torso.add(neck);
+
+  // head: textured face on the front of a slightly tapered block, the classic cartridge-era look
+  const head=new THREE.Group(); head.position.y=.86; torso.add(head);
+  const faceMat=new THREE.MeshPhongMaterial({map:faceTexture(skin,hair,look),shininess:12,specular:0x222222});
+  const skull=new THREE.Mesh(new THREE.BoxGeometry(.42,.48,.44),[sk,sk,sk,sk,faceMat,sk]);
+  skull.position.y=.25; head.add(skull);
+  const jaw=new THREE.Mesh(new THREE.BoxGeometry(.36,.12,.38),sk); jaw.position.set(0,.03,.01); head.add(jaw);
+  [-1,1].forEach(s=>{ const ear=new THREE.Mesh(new THREE.BoxGeometry(.05,.12,.08),sk); ear.position.set(s*.225,.25,0); head.add(ear); });
+  const hairMat=new THREE.MeshPhongMaterial({color:hair,shininess:30,specular:0x333333});
+  const hs=look.hairstyle||'short';
+  if(hs==='mask'){
+    const mm=new THREE.MeshPhongMaterial({color:look.mask,shininess:40,specular:0x444444});
+    skull.material=[mm,mm,mm,mm,faceMat,mm];
+    const top=new THREE.Mesh(new THREE.BoxGeometry(.44,.08,.46),mm); top.position.set(0,.5,0); head.add(top);
+  } else if(hs!=='bald'){
+    const cap=new THREE.Mesh(new THREE.BoxGeometry(.46,.14,.48),hairMat); cap.position.set(0,.53,-.01); head.add(cap);
+    const back=new THREE.Mesh(new THREE.BoxGeometry(.46,.34,.1),hairMat); back.position.set(0,.36,-.22); head.add(back);
+    if(hs==='long'){ const mane=new THREE.Mesh(new THREE.BoxGeometry(.5,.62,.16),hairMat); mane.position.set(0,.12,-.24); head.add(mane);
+      [-1,1].forEach(s=>{ const side=new THREE.Mesh(new THREE.BoxGeometry(.07,.42,.3),hairMat); side.position.set(s*.25,.24,-.06); head.add(side); }); }
+    if(hs==='mohawk'){ cap.scale.set(.32,1,1); cap.position.y=.6; cap.scale.y=1.9; back.visible=false; }
+  }
+
+  // arms pivot at the shoulder and hang along -Y
+  function arm(side){
+    const g=new THREE.Group(); g.position.set(side*.6,.66,0); torso.add(g);
+    const delt=blob(.19*bulk,sk,1,1,.95); delt.position.y=-.02; g.add(delt);
+    const upper=new THREE.Mesh(new THREE.CylinderGeometry(.155*bulk,.12,.44,10),sk); upper.position.y=-.26; g.add(upper);
+    const bicep=blob(.13*bulk,sk,1,1.3,1); bicep.position.set(0,-.24,.05); g.add(bicep);
+    const elbow=blob(.115,sk); elbow.position.y=-.49; g.add(elbow);
+    const fore=new THREE.Mesh(new THREE.CylinderGeometry(.12,.092,.4,10),sk); fore.position.y=-.7; g.add(fore);
+    const tape=new THREE.Mesh(new THREE.CylinderGeometry(.1,.1,.09,10),new THREE.MeshPhongMaterial({color:look.tape!==undefined?look.tape:0xf2f2f2,shininess:8})); tape.position.y=-.9; g.add(tape);
+    const fist=new THREE.Mesh(new THREE.BoxGeometry(.24,.22,.24),opt.glove&&opt.glove!==skin?new THREE.MeshPhongMaterial({color:opt.glove,shininess:20}):sk);
+    fist.position.y=-1.02; g.add(fist);
+    g.rotation.z=side*.12;
+    return g;
+  }
+  const lArm=arm(-1), rArm=arm(1);
+
+  // legs pivot at the hip; the boot sole lands exactly on y=0 so feet sit on the mat
+  const bootM=texMat(bootTexture(boot,accent));
+  function leg(side){
+    const g=new THREE.Group(); g.position.set(side*.21,.9,0); root.add(g);
+    const brief=wrapCyl(.2,.19,.14,texMat(trunkTexture(trunk,accent))); brief.position.y=-.06; g.add(brief);
+    const thighMat=look.tights?new THREE.MeshPhongMaterial({color:trunk,shininess:30}):sk;
+    const thigh=new THREE.Mesh(new THREE.CylinderGeometry(.19,.145,.34,10),thighMat); thigh.position.y=-.27; g.add(thigh);
+    const knee=new THREE.Mesh(new THREE.CylinderGeometry(.16,.155,.13,10),new THREE.MeshPhongMaterial({color:pad,shininess:28})); knee.position.y=-.48; g.add(knee);
+    const shin=new THREE.Mesh(new THREE.CylinderGeometry(.135,.125,.12,10),look.tights?thighMat:sk); shin.position.y=-.6; g.add(shin);
+    const bootUpper=wrapCyl(.135,.14,.24,bootM,10); bootUpper.position.y=-.76; g.add(bootUpper);
+    const foot=new THREE.Mesh(new THREE.BoxGeometry(.27,.1,.38),new THREE.MeshPhongMaterial({color:boot,shininess:30})); foot.position.set(0,-.85,.07); g.add(foot);
+    return g;
+  }
+  const lLeg=leg(-1), rLeg=leg(1);
+
+  root.userData.parts={torso,head,lArm,rArm,lLeg,rLeg,chest,trunks:hips};
+  root.userData.baseScale=look.scale||1;
+  root.scale.setScalar(root.userData.baseScale);
+
+  // fake blob shadow
+  const shadow=new THREE.Mesh(new THREE.CircleGeometry(0.7,18),
+    new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.34,
+      depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
+  shadow.rotation.x=-Math.PI/2; shadow.renderOrder=1;
+  root.userData.shadow=shadow; scene.add(shadow);
+
+  linearizeColors(root);
+  scene.add(root);
+  return root;
+}
+
+// reset every limb to a neutral standing pose each frame before applying state pose
+function resetPose(w){
+  const p=w.mesh.userData.parts;
+  w.mesh.position.set(w.x, MAT_TOP, w.z);
+  w.mesh.rotation.set(0, w.face, 0);
+  p.torso.rotation.set(0,0,0); p.torso.position.y=0.9;
+  p.head.rotation.set(0,0,0);
+  p.lArm.rotation.set(0,0,-0.12); p.rArm.rotation.set(0,0,0.12);
+  p.lLeg.rotation.set(0,0,0);    p.rLeg.rotation.set(0,0,0);
+}
+
+/* ---------- 5. MOVE TABLE + THROW SYSTEM ---------- */
+// A generic "throw": defender is lifted in front, arcs to an end offset
+// relative to the attacker's facing, spins, and slams at the contact frame.
+function animThrow(att,def,t,prm,contact){
+  const a=att.face;
+  const fwdx=Math.sin(a), fwdz=Math.cos(a);
+  const sidx=Math.cos(a), sidz=-Math.sin(a);
+  // start in front of the attacker
+  const sx=att.x+fwdx*0.95, sz=att.z+fwdz*0.95;
+  // end offset (behind / front / side * dist) — scalar math, zero per-frame allocations
+  let ex,ez;
+  if(prm.dir==='side'){ const d=prm.dist*(att._sideSign||1); ex=att.x+sidx*d; ez=att.z+sidz*d; }
+  else { const d=(prm.dir==='behind'?-1:1)*prm.dist; ex=att.x+fwdx*d; ez=att.z+fwdz*d; }
+
+  const ct=contact;
+  const pe=clamp(t/ct,0,1);               // pre-contact progress
+  const ie=easeInOut(pe);
+  const posx=sx+(ex-sx)*ie, posz=sz+(ez-sz)*ie;
+  const lift=Math.sin(Math.min(t/ct,1)*Math.PI)*prm.lift;
+  let y=MAT_TOP+lift;
+  const dm=def.mesh; const dp=dm.userData.parts, base=dm.userData.baseScale||1;
+  if(t>=ct){
+    // grounded after the slam, with a decaying bounce off the canvas and a squash on impact
+    const tc=t-ct, bounce=prm.bounce!==undefined?prm.bounce:0.3;
+    y=MAT_TOP+0.28+bounce*Math.abs(Math.sin(tc*13))*Math.exp(-tc*5.5);
+    const sq=Math.max(0,1-tc*5);
+    dm.scale.set(base*(1+0.16*sq), base*(1-0.26*sq), base*(1+0.16*sq));
+  } else dm.scale.setScalar(base);
+  dm.position.set(posx, y, posz);
+  // spin the body
+  let spin=lerp(0, prm.spin, easeIn(pe));
+  if(t>=ct) spin=prm.dir==='behind'? -Math.PI/2 : (prm.spin<0?-Math.PI/2:Math.PI/2);
+  dm.rotation.set(spin,a+(prm.faceFlip?Math.PI:0),0);
+  // limbs flail a bit during the lift
+  const fl=Math.sin(t*18)*0.25*(1-pe);
+  dp.lArm.rotation.set(fl,0,-0.5); dp.rArm.rotation.set(-fl,0,0.5);
+  dp.lLeg.rotation.set(fl*0.6,0,0); dp.rLeg.rotation.set(-fl*0.6,0,0);
+
+  // attacker pose: crouch + arms up through the lift, then recover
+  const am=att.mesh; const ap=am.userData.parts;
+  am.position.set(att.x,MAT_TOP,att.z); am.rotation.set(0,a,0);
+  const u=Math.sin(Math.min(t/ct,1)*Math.PI);
+  ap.torso.rotation.x=lerp(0,(prm.dir==='behind'?-0.5:0.3),u);
+  ap.lArm.rotation.x=-1.4*u-0.1; ap.rArm.rotation.x=-1.4*u-0.1;
+  ap.lLeg.rotation.x=0.2*u; ap.rLeg.rotation.x=-0.2*u;
+}
+
+// standing hold: knees to the gut or an atomic drop - the victim stays on their feet, groggy
+function animHold(att,def,t,prm,contact,rear){
+  const a=att.face, fx=Math.sin(a), fz=Math.cos(a);
+  const ct=contact, pe=clamp(t/ct,0,1);
+  const dm=def.mesh, dp=dm.userData.parts, am=att.mesh, ap=am.userData.parts;
+  const lift=prm.lift?Math.sin(pe*Math.PI)*prm.lift:0;
+  dm.position.set(att.x+fx*0.85, MAT_TOP+lift, att.z+fz*0.85);
+  dm.rotation.set(0, rear? a : a+Math.PI, 0);
+  dp.torso.rotation.x=0.75; dp.head.rotation.x=0.3;
+  dp.lArm.rotation.set(0.6,0,-0.3); dp.rArm.rotation.set(0.6,0,0.3);
+  am.position.set(att.x,MAT_TOP,att.z); am.rotation.set(0,a,0);
+  ap.torso.rotation.x=0.35; ap.lArm.rotation.x=-1.2; ap.rArm.rotation.x=-1.2;
+  if(!prm.lift){ const k=Math.abs(Math.sin(t*10)); ap.rLeg.rotation.x=-1.3*k; ap.lLeg.rotation.x=0.15; }
+  else { ap.rLeg.rotation.x=-1.1*Math.sin(pe*Math.PI); }
+}
+// ground pick-up: haul a downed rival back to their feet, still groggy
+function animPickup(att,def,t,prm,dur){
+  const a=att.face, fx=Math.sin(a), fz=Math.cos(a);
+  const u=easeInOut(clamp(t/dur,0,1));
+  const dm=def.mesh, am=att.mesh, ap=am.userData.parts;
+  if(!def._pick){ def._pick={x:dm.position.x,z:dm.position.z}; }
+  const tx=att.x+fx*0.9, tz=att.z+fz*0.9;
+  dm.position.set(lerp(def._pick.x,tx,u), lerp(MAT_TOP+0.3,MAT_TOP,u), lerp(def._pick.z,tz,u));
+  dm.rotation.set(lerp(-Math.PI/2,0,u), a+Math.PI, 0);
+  am.position.set(att.x,MAT_TOP,att.z); am.rotation.set(0,a,0);
+  ap.torso.rotation.x=0.7*(1-u); ap.lArm.rotation.x=-1.0-0.3*u; ap.rArm.rotation.x=-1.0-0.3*u;
+}
+// stomps on a downed rival
+function animStomp(att,def,t){
+  const dm=def.mesh, am=att.mesh, ap=am.userData.parts;
+  dm.rotation.set(-Math.PI/2,def.face,0); dm.position.set(def.x,MAT_TOP+0.3,def.z);
+  am.position.set(att.x,MAT_TOP,att.z); am.rotation.set(0,att.face,0);
+  const k=Math.abs(Math.sin(t*11));
+  ap.rLeg.rotation.x=-0.9*k; ap.torso.rotation.x=0.15; ap.lArm.rotation.x=0.3; ap.rArm.rotation.x=-0.3;
+}
+const MOVES={
+  // light grapples — quick, lower damage, generous spirit
+  bodyslam:{name:'BODY SLAM',  type:'light', dur:1.05, contact:0.66, dmg:8,  spirit:9,
+            prm:{dir:'front', dist:1.0, lift:1.7, spin:-Math.PI, faceFlip:false}},
+  snapmare:{name:'SNAPMARE',   type:'light', dur:0.9,  contact:0.55, dmg:6,  spirit:8,
+            prm:{dir:'front', dist:0.8, lift:0.7, spin:-Math.PI, faceFlip:true}},
+  hiptoss: {name:'HIP TOSS',   type:'light', dur:0.95, contact:0.55, dmg:7,  spirit:9,
+            prm:{dir:'side',  dist:1.3, lift:1.2, spin:-Math.PI, faceFlip:false}},
+  // strong grapples — slow startup, big damage
+  suplex:  {name:'VERTICAL SUPLEX', type:'strong', dur:1.4, contact:0.78, dmg:15, spirit:14,
+            prm:{dir:'behind', dist:1.1, lift:2.3, spin:-Math.PI, faceFlip:false}},
+  ddt:     {name:'DDT',        type:'strong', dur:1.15, contact:0.62, dmg:13, spirit:13,
+            prm:{dir:'front', dist:0.7, lift:0.9, spin:-Math.PI/2, faceFlip:true}},
+  // reversal counter (generic back body drop) — initiated by the defender
+  reversal:{name:'REVERSAL!',  type:'rev',    dur:0.85, contact:0.5,  dmg:11, spirit:18,
+            prm:{dir:'behind', dist:1.0, lift:1.8, spin:-Math.PI, faceFlip:false}},
+  // finisher (powerbomb) — cinematic, huge
+  finisher:{name:'FINISHER!',  type:'fin',    dur:1.55, contact:0.85, dmg:30, spirit:0,
+            prm:{dir:'front', dist:0.6, lift:2.6, spin:-Math.PI, faceFlip:false}},
+
+  // --- counter variants (type 'rev': no reversal-of-reversal, no extra callout) ---
+  revddt:  {name:'REVERSAL!', type:'rev', dur:0.95, contact:0.52, dmg:11, spirit:18,
+            prm:{dir:'front', dist:0.7, lift:0.9, spin:-Math.PI/2, faceFlip:true}},
+  revarmdrag:{name:'REVERSAL!', type:'rev', dur:0.8, contact:0.45, dmg:8, spirit:16,
+            prm:{dir:'side', dist:1.4, lift:1.0, spin:-Math.PI, faceFlip:false}},
+  revknee: {name:'REVERSAL!', type:'rev', anim:'hold', end:'dazed', dur:0.8, contact:0.5, dmg:7, spirit:16, prm:{lift:0}},
+  // --- weak tie-up extras ---
+  knees:   {name:'KNEE LIFTS', type:'light', anim:'hold', end:'dazed', dur:1.0, contact:0.55, dmg:7, spirit:10, prm:{lift:0}},
+  armdrag: {name:'ARM DRAG',   type:'light', dur:0.85, contact:0.5, dmg:6, spirit:9,
+            prm:{dir:'side', dist:1.4, lift:1.0, spin:-Math.PI, faceFlip:false}},
+  headlock:{name:'HEADLOCK TAKEDOWN', type:'light', dur:0.9, contact:0.55, dmg:6, spirit:8,
+            prm:{dir:'side', dist:0.9, lift:0.5, spin:-Math.PI/2, faceFlip:true}},
+  atomic:  {name:'ATOMIC DROP', type:'light', anim:'hold', end:'dazed', dur:1.0, contact:0.6, dmg:8, spirit:10, prm:{lift:0.8}},
+  // --- strong tie-up extras ---
+  sidesuplex:{name:'SIDE SUPLEX', type:'strong', dur:1.25, contact:0.72, dmg:14, spirit:13,
+            prm:{dir:'side', dist:1.3, lift:2.0, spin:-Math.PI, faceFlip:false}},
+  piledriver:{name:'PILEDRIVER', type:'strong', dur:1.45, contact:0.8, dmg:18, spirit:15,
+            prm:{dir:'front', dist:0.5, lift:2.2, spin:-Math.PI, faceFlip:true}},
+  spinebuster:{name:'SPINEBUSTER', type:'strong', dur:1.1, contact:0.6, dmg:15, spirit:13,
+            prm:{dir:'front', dist:1.2, lift:1.3, spin:-Math.PI, faceFlip:false}},
+  // --- rear grapples ---
+  german:  {name:'GERMAN SUPLEX', type:'strong', dur:1.25, contact:0.7, dmg:15, spirit:15,
+            prm:{dir:'behind', dist:1.0, lift:2.1, spin:-Math.PI, faceFlip:false}},
+  backsuplex:{name:'BACK SUPLEX', type:'strong', dur:1.15, contact:0.65, dmg:12, spirit:12,
+            prm:{dir:'behind', dist:0.9, lift:1.7, spin:-Math.PI, faceFlip:false}},
+  schoolboy:{name:'SCHOOL BOY!', type:'light', end:'pin', dur:0.75, contact:0.45, dmg:3, spirit:8,
+            prm:{dir:'behind', dist:0.7, lift:0.4, spin:-Math.PI/2, faceFlip:false}},
+  // --- running counters off an Irish whip ---
+  backbody:{name:'BACK BODY DROP', type:'strong', dur:1.0, contact:0.55, dmg:11, spirit:12,
+            prm:{dir:'behind', dist:1.1, lift:2.0, spin:-Math.PI, faceFlip:false}},
+  powerslam:{name:'POWERSLAM', type:'strong', dur:1.05, contact:0.55, dmg:14, spirit:13,
+            prm:{dir:'front', dist:1.3, lift:1.8, spin:-Math.PI, faceFlip:false}},
+  // --- ground grapples ---
+  pickup:  {name:'PICK UP', type:'ground', anim:'pickup', end:'dazed', dur:0.75, contact:0.99, dmg:0, spirit:4, prm:{}},
+  stomps:  {name:'STOMPS', type:'ground', anim:'stomp', end:'downKeep', dur:0.9, contact:0.5, dmg:6, spirit:7, prm:{}},
+};
+
+// Every tie-up has its own move set: [kind][button][direction]. Directions are relative to
+// the stick: F forward/neutral, S back, A/D sideways (mirrored).
+const TIE_MOVES={
+  weak:  { J:{F:'bodyslam',S:'snapmare',A:'hiptoss',D:'hiptoss'},
+           K:{F:'knees',   S:'atomic',  A:'armdrag',D:'headlock'} },
+  strong:{ J:{F:'suplex',  S:'ddt',     A:'sidesuplex',D:'sidesuplex'},
+           K:{F:'piledriver',S:'spinebuster',A:'SUB',D:'SUB'} },
+  rear:  { J:{F:'german',  S:'atomic',  A:'backsuplex',D:'backsuplex'},
+           K:{F:'schoolboy',S:'backsuplex',A:'german',D:'german'} },
+};
+// heavier moves bounce the body harder off the canvas
+for(const k in MOVES){ const m=MOVES[k]; if(m.prm && m.prm.bounce===undefined) m.prm.bounce = m.type==='fin'?0.55 : m.type==='strong'?0.42 : m.type==='rev'?0.35 : 0.25; }
+function pickTieMove(kind,rear,button,dir){
+  const set=TIE_MOVES[rear?'rear':kind][button==='K'?'K':'J'];
+  const key=set[dir||'F']||set.F;
+  return key==='SUB'?'SUB':MOVES[key];
+}
+
+// submission is special-cased (struggle), not a throw
+const SUB_NAME='SUBMISSION';
+
+/* ---------- 6. WRESTLER CLASS ---------- */
+class Wrestler{
+  constructor(opt){
+    this.name=opt.name; this.isPlayer=opt.isPlayer;
+    this.mesh=buildWrestler(opt);
+    this.x=opt.x; this.z=opt.z; this.face=opt.face;
+    this.vx=0; this.vz=0;
+    this.hp=100; this.spirit=0; this.stamina=100;
+    this.state=S.IDLE; this.t=0; this.dur=0;   // state timer
+    this.move=null; this.moveHit=false;
+    this.target=null;                          // opponent reference set later
+    this.foe=null;
+    this.stagger=0;                            // strikes accumulate -> knockdown
+    this.downTime=0;
+    this.animClock=0;                          // walk cycle phase
+    this.reverseTimer=0; this.usedReverse=false;
+    this.finisherDazed=false;                  // just ate a finisher -> pins on this knockdown stick
+    this.aggression=opt.aggression||0.6;
+    // struggle bookkeeping
+    this.mash=0; this.count=0; this.countTimer=0; this.subVal=0.5; this.subTimer=0;
+    // AI timers
+    this.ai={ decisionCd:0, reactCd:0, mashCd:0 };
+    this.color=opt.trunk;
+    this.invuln=0;
+    this.stats=opt.stats||{speed:1,power:1,tough:1,spirit:1};
+    this.tieKind='weak'; this.tieRear=false; this.tieFree=false;
+    this.revLock=0;          // pressing reverse early locks you out briefly - timing matters
+    this.whipDir=null; this.whipPhase=null; this.whipDist=0;
+    this.pinBonus=1;
+  }
+  gainSpirit(v){ this.spirit=clamp(this.spirit+v*this.stats.spirit,0,100); updateSpiritUI(); }
+
+  get downed(){ return this.state===S.DOWN || this.state===S.GETUP; }
+  get busy(){ return ![S.IDLE,S.WALK].includes(this.state); }
+  canAct(){ return this.state===S.IDLE||this.state===S.WALK; }
+
+  setState(st,dur){ this.state=st; this.t=0; this.dur=dur||0; }
+
+  faceFoe(){ const dx=this.foe.x-this.x, dz=this.foe.z-this.z; this.face=Math.atan2(dx,dz); }
+  distToFoe(){ const dx=this.foe.x-this.x, dz=this.foe.z-this.z; return Math.hypot(dx,dz); }
+
+  /* ---- ACTIONS (called by player input OR AI) ---- */
+  doStrike(){
+    if(!this.canAct()||this.stamina<6) return;
+    this.faceFoe(); this.stamina-=6;
+    this.setState(S.STRIKE,0.42); this.moveHit=false; this._strikeArm=Math.random()<0.5?-1:1;
+  }
+  // J = weak tie-up, K = strong tie-up. You lunge first; only once you're locked up do you
+  // pick the move. A downed rival gets a ground grapple at the head or the legs instead.
+  doGrapple(button,dir){
+    if(!this.canAct()) return;
+    const foe=this.foe;
+    if(foe.state===S.DOWN){ this._groundGrapple(button); return; }
+    if(foe.state===S.GETUP) return;
+    const need = button==='K'?12:6;
+    if(this.stamina<need) return;
+    this.faceFoe(); this.stamina-=need;
+    this.tieKind = button==='K'?'strong':'weak';
+    this.setState(S.GRAP_START, GRAP_STARTUP[this.tieKind]);
+  }
+  _updGrapStart(dt){
+    const p=this.mesh.userData.parts, u=clamp(this.t/this.dur,0,1);
+    // lunge in with both arms reaching
+    this.x=clamp(this.x+Math.sin(this.face)*2.6*dt,-RING_LIMIT,RING_LIMIT);
+    this.z=clamp(this.z+Math.cos(this.face)*2.6*dt,-RING_LIMIT,RING_LIMIT);
+    p.torso.rotation.x=0.35*u; p.lArm.rotation.x=-1.4*u; p.rArm.rotation.x=-1.4*u;
+    if(this.t<this.dur) return;
+    const foe=this.foe;
+    const grabbable=[S.IDLE,S.WALK,S.HIT,S.DAZED,S.TAUNT,S.STRIKE,S.GRAP_START,S.WHIFF,S.BLOCK].includes(foe.state);
+    if(!grabbable || this.distToFoe()>GRAPPLE_RANGE+0.15){
+      // whiffed - stumble forward, wide open
+      this.setState(S.WHIFF,0.5); Audio.pop(0.3); return;
+    }
+    if(foe.state===S.GRAP_START){
+      // both went for the lock-up: momentum decides who gets the better grip
+      if(foe.spirit+rand(0,25) > this.spirit+rand(0,25)){ foe._tieUp(this); return; }
+    }
+    this._tieUp(foe);
+  }
+  _tieUp(foe){
+    // rear grapple if we're behind them (they're facing away from us)
+    const toMe=Math.atan2(this.x-foe.x,this.z-foe.z);
+    let diff=Math.abs(((toMe-foe.face)%(Math.PI*2)+Math.PI*3)%(Math.PI*2)-Math.PI);
+    this.tieRear = diff>2.0;
+    this.tieFree = foe.state===S.DAZED;               // a groggy rival can't fight the hold
+    this.faceFoe();
+    if(!this.tieRear) foe.face=this.face+Math.PI; else foe.face=this.face;
+    // lock the pair at grappling distance
+    foe.x=clamp(this.x+Math.sin(this.face)*0.92,-RING_LIMIT,RING_LIMIT);
+    foe.z=clamp(this.z+Math.cos(this.face)*0.92,-RING_LIMIT,RING_LIMIT);
+    this.setState(S.TIE_ATK,TIE_WINDOW); foe.setState(S.TIE_DEF,TIE_WINDOW+0.2);
+    foe.grappledBy=this; this.ai.tieDecide=rand(0.18,0.5);
+    Audio.thump(0.35);
+  }
+  // pick the move out of the tie-up: 'J'/'K' + direction, 'L' + direction = Irish whip
+  tieAction(button,dir){
+    if(this.state!==S.TIE_ATK) return;
+    if(button==='F'){ if(this.spirit>=100) this._fromTieFinisher(); return; }
+    if(button==='L'){ this._irishWhip(dir); return; }
+    const pick=pickTieMove(this.tieKind,this.tieRear,button,dir);
+    if(dir==='A') this._sideSign=-1; else if(dir==='D') this._sideSign=1; else this._sideSign=(Math.random()<.5?-1:1);
+    if(pick==='SUB'){ this._startSubmission('ABDOMINAL STRETCH'); return; }
+    this._beginGrapple(pick);
+  }
+  _fromTieFinisher(){
+    const foe=this.foe;
+    this.spirit=0; updateSpiritUI();
+    this.move=MOVES.finisher; this.moveHit=false; this.setState(S.GRAPPLE,MOVES.finisher.dur);
+    foe.setState(S.GRABBED,MOVES.finisher.dur); foe.grappledBy=this;
+    foe.reverseTimer=0; foe.usedReverse=true;
+    Camera.cinematic(MOVES.finisher.dur); announce('FINISHER!',1.0,'#ffcb2e');
+  }
+  _irishWhip(dir){
+    const foe=this.foe;
+    // stick direction in world space; no direction = straight past us into the far ropes
+    const map={F:[0,-1],S:[0,1],A:[-1,0],D:[1,0]};
+    let v=map[dir]; if(!v){ v=[Math.sin(this.face),Math.cos(this.face)]; }
+    this.tieFree=false;
+    foe.whipDir={x:v[0],z:v[1]}; foe.whipPhase='out'; foe.whipDist=0; foe.grappledBy=null;
+    foe.face=Math.atan2(v[0],v[1]);
+    foe.setState(S.WHIPPED,9);
+    this.setState(S.WHIP,0.4);
+    announce('IRISH WHIP',0.6,'#9fd0ff'); Audio.pop(0.5);
+  }
+  _updWhipped(dt){
+    const p=this.mesh.userData.parts, ph=this.animClock*14, sw=Math.sin(ph);
+    p.lLeg.rotation.x=sw*0.8; p.rLeg.rotation.x=-sw*0.8; p.lArm.rotation.x=-sw*0.7; p.rArm.rotation.x=sw*0.7;
+    p.torso.rotation.x=0.18;
+    const sp=7.2*this.stats.speed;
+    this.x+=this.whipDir.x*sp*dt; this.z+=this.whipDir.z*sp*dt; this.whipDist+=sp*dt;
+    const LIM=RING_LIMIT+0.55;
+    if(this.whipPhase==='out' && (Math.abs(this.x)>LIM||Math.abs(this.z)>LIM)){
+      // hit the ropes: stretch them and bounce back
+      const side=Math.abs(this.x)>LIM?(this.x<0?'xn':'xp'):(this.z<0?'zn':'zp');
+      kickRope(side,0.45); Audio.thump(0.4);
+      this.x=clamp(this.x,-LIM,LIM); this.z=clamp(this.z,-LIM,LIM);
+      this.whipDir={x:-this.whipDir.x,z:-this.whipDir.z}; this.face=Math.atan2(this.whipDir.x,this.whipDir.z);
+      this.whipPhase='back'; this.whipDist=0;
+    }
+    if(this.whipPhase==='back'){
+      // nobody met them coming off the ropes: they pull up
+      const blocked=this.distToFoe()<0.8 && this.foe.canAct();
+      // run the full width of the ring: stopping at a fixed distance made the runner pull up
+      // short of anyone standing near the rope they were whipped from, so counters whiffed
+      if(this.whipDist>13 || blocked || Math.abs(this.x)>LIM || Math.abs(this.z)>LIM){
+        this.x=clamp(this.x,-RING_LIMIT,RING_LIMIT); this.z=clamp(this.z,-RING_LIMIT,RING_LIMIT);
+        this.whipPhase=null; this.setState(S.IDLE);
+      }
+    }
+  }
+  // the foe is coming back off the ropes and close enough to meet
+  canCounterRunner(maxD){
+    const f=this.foe;
+    if(f.state!==S.WHIPPED||f.whipPhase!=='back') return false;
+    const d=this.distToFoe();
+    if(d>(maxD||2.3)) return false;
+    // they must be heading toward us
+    return (this.x-f.x)*f.whipDir.x+(this.z-f.z)*f.whipDir.z > 0;
+  }
+  runnerCounter(button){
+    // a clothesline lunges into them, so it can start from further out than a catch
+    if(!this.canAct()||!this.canCounterRunner(button===' '?3.2:2.3)) return false;
+    const foe=this.foe;
+    this.faceFoe();
+    if(button===' '){
+      this._lariat=true; this.setState(S.STRIKE,0.4); this.moveHit=false; this._strikeArm=1;
+    } else {
+      foe.x=clamp(this.x+Math.sin(this.face)*0.9,-RING_LIMIT,RING_LIMIT); foe.z=clamp(this.z+Math.cos(this.face)*0.9,-RING_LIMIT,RING_LIMIT);
+      foe.whipPhase=null;
+      this._sideSign=1;
+      this._beginGrapple(button==='K'?MOVES.powerslam:MOVES.backbody, 0.16);
+    }
+    return true;
+  }
+  _groundGrapple(button){
+    const foe=this.foe;
+    // a downed wrestler lies with the head toward -z of their feet
+    const sc=foe.mesh.scale.x||1;
+    const head={x:foe.x, z:foe.z-1.85*sc}, legs={x:foe.x, z:foe.z-0.35*sc};
+    const dh=Math.hypot(this.x-head.x,this.z-head.z), dl=Math.hypot(this.x-legs.x,this.z-legs.z);
+    if(Math.min(dh,dl)>1.7) return;
+    const atHead=dh<dl;
+    this.face=Math.atan2((atHead?head.x:legs.x)-this.x,(atHead?head.z:legs.z)-this.z);
+    if(button==='K'){ this._startSubmission(atHead?'CHINLOCK':'LEG LOCK'); return; }
+    if(atHead){ foe._pick=null; this._beginGrapple(MOVES.pickup,0); }
+    else this._beginGrapple(MOVES.stomps,0);
+  }
+  _beginGrapple(move,revWindow){
+    const foe=this.foe;
+    this.move=move; this.moveHit=false; this.setState(S.GRAPPLE,move.dur);
+    foe.setState(S.GRABBED, move.dur); foe.grappledBy=this; foe.whipPhase=null;
+    let win = revWindow!==undefined ? revWindow : ((move.type==='strong')?0.24:0.32);
+    if(this.tieFree){ win=0; this.tieFree=false; }  // groggy: can't reverse
+    foe.reverseTimer=win; foe.usedReverse=(win<=0);
+    if(move.anim!=='pickup'&&move.anim!=='stomp') foe.faceFoe();
+    if(move.anim!=='pickup'&&move.anim!=='stomp'&&move.type!=='rev') announce(move.name,0.7,move.type==='strong'?'#ff9a5a':'#ffd27a');
+  }
+  doFinisher(){
+    if(!this.canAct()||this.spirit<100) return;
+    const foe=this.foe; if(foe.downed) return;
+    if(this.distToFoe()>GRAPPLE_RANGE+0.3) return;
+    this.faceFoe(); this.spirit=0; updateSpiritUI();
+    this.move=MOVES.finisher; this.moveHit=false; this.setState(S.GRAPPLE,MOVES.finisher.dur);
+    foe.setState(S.GRABBED,MOVES.finisher.dur); foe.grappledBy=this;
+    foe.reverseTimer=0; foe.usedReverse=true;  // finishers can't be reversed in v1
+    Camera.cinematic(MOVES.finisher.dur);
+    announce('FINISHER!', 1.0, '#ffcb2e');
+  }
+  // L while free: brace to catch a strike. Beats strikes, loses to grapples.
+  doBlock(){
+    if(!this.canAct()) return;
+    this.faceFoe(); this.setState(S.BLOCK,0.38);
+  }
+  _updBlock(dt){
+    const p=this.mesh.userData.parts;
+    p.lArm.rotation.set(-1.9,0,0.5); p.rArm.rotation.set(-1.9,0,-0.5); p.torso.rotation.x=-0.08;
+    if(this.t>=this.dur) this.setState(S.IDLE);
+  }
+  doTaunt(){
+    if(!this.canAct()) return;
+    this.faceFoe(); this.setState(S.TAUNT,1.2);
+    this.gainSpirit(22); Audio.pop(0.5);
+  }
+  attemptReverse(){
+    // pressing too early (in the tie-up, before the move is chosen) locks you out
+    if(this.state===S.TIE_DEF){ this.revLock=0.35; return; }
+    if(this.state!==S.GRABBED || this.reverseTimer<=0 || this.usedReverse || this.revLock>0) return;
+    this.usedReverse=true;
+    const att=this.grappledBy; if(!att||!att.move) return;
+    if(att.move.anim==='pickup'||att.move.anim==='stomp') return;
+    const strong=att.move.type==='strong';
+    let chance=strong?0.42:0.58;
+    chance += (this.spirit-att.spirit)/100*0.25;   // momentum: the wrestler on a roll counters more
+    chance += (this.stamina/100-0.5)*0.2;          // fresher = better reversals
+    chance -= (this.hp<25)?0.12:0;
+    if(!this.isPlayer) chance*=0.82;               // give the human a slight edge
+    chance=clamp(chance,0.08,0.9);
+    if(Math.random()<chance){ this._doReversal(att); }
+    // else: the move continues uninterrupted
+  }
+  _doReversal(att){
+    // roles flip — the defender (this) now throws the attacker. The counter fits what was
+    // countered: weak grapples get arm-dragged or kneed, strong ones get dropped or DDT'd.
+    const strong=att.move&&(att.move.type==='strong');
+    const opts=strong?[MOVES.reversal,MOVES.revddt]:[MOVES.revarmdrag,MOVES.revknee];
+    const rev=opts[Math.floor(Math.random()*opts.length)];
+    att.move=null;
+    this.tieRear=false; this.tieFree=false;
+    this.move=rev; this.moveHit=false; this._sideSign=Math.random()<.5?-1:1;
+    this.setState(S.GRAPPLE,rev.dur);
+    att.setState(S.GRABBED,rev.dur); att.grappledBy=this;
+    att.reverseTimer=0; att.usedReverse=true; // no reversal-of-reversal
+    this.faceFoe();
+    announce('REVERSAL!',0.9,'#7fffd4'); Audio.pop(1.0); flashFx();
+  }
+  _startSubmission(name){
+    const foe=this.foe; this.tieFree=false;
+    this.setState(S.SUB_ATK,6.0); foe.setState(S.SUB_DEF,6.0);
+    foe.grappledBy=this; this.subVal=0.5; foe.subVal=0.5; this.subTimer=6.0;
+    announce(name||'SUBMISSION',0.8,'#ff9a5a');
+    showStruggle((name||'SUBMISSION')+' — '+(this.isPlayer?'MASH K TO CINCH':'MASH L TO ESCAPE'));
+  }
+  startPin(){
+    if(!this.canAct()) return;
+    const foe=this.foe;
+    if(!(foe.state===S.DOWN)) return;
+    if(this.distToFoe()>GRAPPLE_RANGE+0.2) return;
+    this.faceFoe();
+    this.setState(S.PIN_ATK,3.4); foe.setState(S.PIN_DEF,3.4);
+    foe.grappledBy=this; this.count=0; foe.mash=0; this.countTimer=0;
+    showStruggle('PIN! — '+(foe.isPlayer?'MASH SPACE TO KICK OUT':'KICK OUT'));
+  }
+
+  /* ---- per-frame UPDATE ---- */
+  update(dt){
+    this.t+=dt; this.animClock+=dt;
+    // stamina regen when not exerting
+    if(this.canAct()&&!(Math.abs(this.vx)+Math.abs(this.vz)>0.1)) this.stamina=clamp(this.stamina+22*dt,0,100);
+    else this.stamina=clamp(this.stamina+6*dt,0,100);
+    if(this.invuln>0) this.invuln-=dt;
+    if(this.reverseTimer>0) this.reverseTimer-=dt;
+    if(this.revLock>0) this.revLock-=dt;
+    // stagger bleeds off while free, so going groggy takes a real combo
+    if(this.canAct()&&this.stagger>0) this.stagger=Math.max(0,this.stagger-18*dt);
+
+    // Grabbed/pinned/submitted bodies are posed by the attacker's update. When the attacker
+    // updates first (P1 always does), resetting here erased the throw: P1's slams never
+    // lifted P2 off the mat.
+    if(this.state!==S.GRABBED&&this.state!==S.PIN_DEF&&this.state!==S.SUB_DEF) resetPose(this);
+
+    switch(this.state){
+      case S.IDLE:  this._poseIdle(dt); break;
+      case S.WALK:  this._poseWalk(dt); break;
+      case S.STRIKE:this._updStrike(dt); break;
+      case S.HIT:   this._updHit(dt); break;
+      case S.DOWN:  this._updDown(dt); break;
+      case S.GETUP: this._updGetup(dt); break;
+      case S.GRAPPLE:this._updGrapple(dt); break;
+      case S.GRABBED: /* driven by attacker's _updGrapple */ break;
+      case S.TAUNT: this._updTaunt(dt); break;
+      case S.PIN_ATK: this._updPinAtk(dt); break;
+      case S.PIN_DEF: break; // driven by attacker
+      case S.SUB_ATK: this._updSubAtk(dt); break;
+      case S.SUB_DEF: break; // driven by attacker
+      case S.WIN:   this._poseWin(dt); break;
+      case S.LOSE:  this._updDown(dt); break;
+      case S.GRAP_START: this._updGrapStart(dt); break;
+      case S.TIE_ATK: this._updTieAtk(dt); break;
+      case S.TIE_DEF: this._poseTie(false,dt); break;
+      case S.DAZED: this._updDazed(dt); break;
+      case S.WHIP:  this._updWhip(dt); break;
+      case S.WHIPPED: this._updWhipped(dt); break;
+      case S.WHIFF: this._updWhiff(dt); break;
+      case S.BLOCK: this._updBlock(dt); break;
+    }
+
+    // integrate movement (only in free states)
+    if(this.state===S.IDLE||this.state===S.WALK){
+      this.x=clamp(this.x+this.vx*dt,-RING_LIMIT,RING_LIMIT);
+      this.z=clamp(this.z+this.vz*dt,-RING_LIMIT,RING_LIMIT);
+      const dmp=fdamp(0.8,dt); this.vx*=dmp; this.vz*=dmp;
+    }
+    // keep blob shadow under the body
+    const sh=this.mesh.userData.shadow; sh.position.set(this.mesh.position.x,MAT_TOP+0.03,this.mesh.position.z);
+    const downScale=this.downed?1.3:1.0; sh.scale.set(downScale,downScale,downScale);
+  }
+
+  _poseTie(isAtk,dt){
+    const p=this.mesh.userData.parts, sway=Math.sin(this.animClock*7)*0.06;
+    const rear=isAtk?this.tieRear:(this.grappledBy&&this.grappledBy.tieRear);
+    if(rear && !isAtk){ // caught from behind: bent forward, arms flailing
+      p.torso.rotation.x=0.35; p.lArm.rotation.x=0.4+sway*3; p.rArm.rotation.x=0.4-sway*3;
+    } else {
+      // collar-and-elbow: lean in, hands on the other's neck and arm, feet braced
+      p.torso.rotation.x=0.32; p.torso.rotation.z=sway;
+      p.lArm.rotation.set(-1.45,0,0.25); p.rArm.rotation.set(-1.2,0,-0.15);
+      p.lLeg.rotation.x=0.3; p.rLeg.rotation.x=-0.3;
+    }
+    if(this.state===S.TIE_DEF&&this.t>=this.dur) this.setState(S.IDLE);
+  }
+  _updTieAtk(dt){
+    this._poseTie(true,dt);
+    const foe=this.foe;
+    // keep the pair locked together
+    foe.x=clamp(this.x+Math.sin(this.face)*0.92,-RING_LIMIT,RING_LIMIT);
+    foe.z=clamp(this.z+Math.cos(this.face)*0.92,-RING_LIMIT,RING_LIMIT);
+    if(foe.state!==S.TIE_DEF){ this.setState(S.IDLE); return; }
+    if(this.t>=this.dur) this.tieAction('J','F');   // dithered too long: default move
+  }
+  _updDazed(dt){
+    // rubber legs: sway, head lolling, arms dead
+    const p=this.mesh.userData.parts, w=Math.sin(this.animClock*7);
+    p.torso.rotation.z=w*0.14; p.torso.rotation.x=0.16+Math.sin(this.animClock*4.6)*0.08;
+    p.head.rotation.x=0.35; p.head.rotation.z=-w*0.2;
+    p.lArm.rotation.set(0.15,0,-0.3); p.rArm.rotation.set(0.15,0,0.3);
+    if(this.t>=this.dur){ this.stagger=0; this.setState(S.IDLE); }
+  }
+  _updWhip(dt){
+    const p=this.mesh.userData.parts; p.rArm.rotation.x=-1.5; p.torso.rotation.y=-0.3;
+    if(this.t>=this.dur) this.setState(S.IDLE);
+  }
+  _updWhiff(dt){
+    const p=this.mesh.userData.parts, u=Math.sin(clamp(this.t/this.dur,0,1)*Math.PI);
+    p.torso.rotation.x=0.55*u; p.lArm.rotation.x=-0.8*u; p.rArm.rotation.x=-0.8*u;
+    if(this.t>=this.dur) this.setState(S.IDLE);
+  }
+  _poseIdle(dt){
+    const p=this.mesh.userData.parts; const b=Math.sin(this.animClock*2)*0.03;
+    p.torso.position.y=0.9+b; p.lArm.rotation.x=Math.sin(this.animClock*2)*0.05;
+    p.rArm.rotation.x=-Math.sin(this.animClock*2)*0.05;
+    if(this.foe){ const dx=this.foe.x-this.x,dz=this.foe.z-this.z; this.face=lerpAngle(this.face,Math.atan2(dx,dz),0.1); }
+  }
+  _poseWalk(dt){
+    const p=this.mesh.userData.parts; const ph=this.animClock*9;
+    const sw=Math.sin(ph);
+    p.lLeg.rotation.x=sw*0.5; p.rLeg.rotation.x=-sw*0.5;
+    p.lArm.rotation.x=-sw*0.4; p.rArm.rotation.x=sw*0.4;
+    p.torso.position.y=0.9+Math.abs(Math.sin(ph))*0.04;
+    if(this.foe){ const dx=this.foe.x-this.x,dz=this.foe.z-this.z; this.face=lerpAngle(this.face,Math.atan2(dx,dz),0.12); }
+    if(Math.abs(this.vx)+Math.abs(this.vz)<0.1) this.setState(S.IDLE);
+  }
+  _updStrike(dt){
+    const p=this.mesh.userData.parts; const t=this.t/this.dur;
+    const arm=this._strikeArm<0?p.lArm:p.rArm;
+    const swing=Math.sin(clamp(t,0,1)*Math.PI);
+    if(this._lariat){
+      // lariat: arm out straight, stepping into the runner so a slow runner still gets met
+      if(!this.moveHit){
+        const f=this.foe, dx=f.x-this.x, dz=f.z-this.z, d=Math.hypot(dx,dz)||1;
+        if(d>0.9){ this.x=clamp(this.x+dx/d*4.5*dt,-RING_LIMIT,RING_LIMIT); this.z=clamp(this.z+dz/d*4.5*dt,-RING_LIMIT,RING_LIMIT); }
+        this.faceFoe();
+      }
+      arm.rotation.x=-1.57; arm.rotation.z=(this._strikeArm||1)*0.9*swing; p.torso.rotation.y=-0.45*swing;
+    } else {
+      arm.rotation.x=-2.2*swing; p.torso.rotation.x=0.18*swing; p.torso.rotation.y=this._strikeArm*0.2*swing;
+    }
+    // contact ~ halfway
+    if(!this.moveHit && t>=0.45){
+      this.moveHit=true;
+      if(this._lariat){
+        this._lariat=false;
+        const f=this.foe;
+        if(f.state===S.WHIPPED && this.distToFoe()<=2.2){
+          f.whipPhase=null;
+          f.hp=clamp(f.hp-8*this.stats.power/f.stats.tough,0,100); updateHpUI();
+          f.spirit=clamp(f.spirit-5,0,100); updateSpiritUI();
+          f.downTime=1.3; f.finisherDazed=false; f.setState(S.DOWN,0);
+          announce('CLOTHESLINE!',0.7,'#ffd27a'); Audio.thump(1.0); shake(0.5); hitStop(80);
+          this.gainSpirit(8);
+        }
+      } else if(this.distToFoe()<=STRIKE_RANGE && !this.foe.downed && this.foe.invuln<=0){
+        Audio.hit();
+        this.foe._takeStrike(this, 2.2*this.stats.power);
+        this.gainSpirit(3);
+      }
+    }
+    if(this.t>=this.dur){ this._lariat=false; this.setState(S.IDLE); }
+  }
+  _updHit(dt){
+    const p=this.mesh.userData.parts; const t=this.t/this.dur;
+    const r=Math.sin(clamp(t,0,1)*Math.PI);
+    p.torso.rotation.x=-0.4*r; p.head.rotation.x=-0.3*r;
+    // small knockback already applied as velocity
+    if(this.t>=this.dur) this.setState(S.IDLE);
+  }
+  _updDown(dt){
+    const m=this.mesh; const p=m.userData.parts;
+    m.rotation.x=-Math.PI/2; m.position.y=MAT_TOP+0.3;
+    p.torso.rotation.set(0,0,0); p.lArm.rotation.set(0,0,-0.6); p.rArm.rotation.set(0,0,0.6);
+    if(this.state===S.LOSE) return; // stay down on loss
+    if(this.hp<=0){ endMatch(this.foe, this, 'KNOCKOUT'); return; } // ref waves it off - no fight left to continue
+    this.downTime-=dt;
+    if(this.downTime<=0) this.setState(S.GETUP,0.7);
+  }
+  _updGetup(dt){
+    const m=this.mesh; const t=clamp(this.t/this.dur,0,1);
+    m.rotation.x=lerp(-Math.PI/2,0,easeOut(t)); m.position.y=lerp(MAT_TOP+0.3,MAT_TOP,easeOut(t));
+    if(this.t>=this.dur){ this.invuln=0.2; this.finisherDazed=false; this.setState(S.IDLE); }
+  }
+  _updGrapple(dt){
+    const move=this.move; if(!move){ this.setState(S.IDLE); return; }
+    const t=clamp(this.t/move.dur,0,1);
+    const foe=this.grappleeTarget(); // the one being grabbed
+    if(!foe){ this.setState(S.IDLE); return; }
+    if(move.anim==='hold') animHold(this, foe, this.t, move.prm, move.contact*move.dur, this.tieRear);
+    else if(move.anim==='pickup') animPickup(this, foe, this.t, move.prm, move.dur);
+    else if(move.anim==='stomp') animStomp(this, foe, this.t);
+    else animThrow(this, foe, this.t, move.prm, move.contact);
+    // contact frame -> damage + fx
+    if(!this.moveHit && t>=move.contact){
+      this.moveHit=true;
+      const big = move.type==='strong'||move.type==='fin';
+      if(move.dmg>0) foe._takeMove(this, move.dmg*this.stats.power, big? (move.type==='fin'?1.6:1.15):(move.anim?0.55:0.8));
+      this.gainSpirit(move.spirit);
+      if(!move.anim) impactFx(foe.mesh.position.x, MAT_TOP+0.3, foe.mesh.position.z, big?1.3:0.8);
+      if(move.type==='fin'){ Audio.pop(1.6); slowMo(0.6); }
+    }
+    if(this.t>=move.dur){
+      // release
+      this.setState(S.IDLE);
+      foe.grappledBy=null;
+      foe.mesh.scale.setScalar(foe.mesh.userData.baseScale||1);
+      const end=move.end||'down';
+      if(end==='dazed'){
+        // still on their feet, groggy - the classic setup for the big move
+        foe.x=foe.mesh.position.x; foe.z=foe.mesh.position.z; foe.mesh.rotation.x=0;
+        foe.stagger=0; foe.setState(S.DAZED, move.anim==='pickup'?1.5:1.3); foe.usedReverse=false;
+        return;
+      }
+      if(end==='downKeep'){ foe.downTime=1.3; foe.setState(S.DOWN,0); return; }
+      // hurt wrestlers stay down longer: the beating shows in how slowly they get up
+      const downLen = ((move.type==='strong')?1.6 : (move.type==='fin')?2.6 : 1.1) * (1+(1-foe.hp/100)*0.8);
+      foe.downTime=downLen; foe.setState(S.DOWN,0); foe.usedReverse=false;
+      foe.finisherDazed = (move.type==='fin');
+      // roll-up: straight into a cover. It only steals a win from someone already worn down.
+      if(end==='pin'){ foe.pinBonus=foe.hp<35?1.25:1.0; this.startPin(); }
+      checkKO();
+    }
+  }
+  grappleeTarget(){
+    // the wrestler whose state is GRABBED and grappledBy===this
+    if(this.foe && this.foe.grappledBy===this && this.foe.state===S.GRABBED) return this.foe;
+    return null;
+  }
+  _updTaunt(dt){
+    const p=this.mesh.userData.parts; const t=this.t/this.dur;
+    p.lArm.rotation.x=-2.4*Math.sin(t*Math.PI*2); p.rArm.rotation.x=-2.4*Math.sin(t*Math.PI*2);
+    p.torso.rotation.x=-0.1*Math.sin(t*Math.PI*4);
+    if(this.t>=this.dur) this.setState(S.IDLE);
+  }
+  _updPinAtk(dt){
+    // attacker kneels over downed foe
+    const m=this.mesh; const p=m.userData.parts; const foe=this.foe;
+    m.position.set(this.x,MAT_TOP,this.z); m.rotation.set(0,this.face,0);
+    p.torso.rotation.x=0.9; p.lArm.rotation.x=-1.1; p.rArm.rotation.x=-1.1;
+    p.lLeg.rotation.x=1.2; p.rLeg.rotation.x=1.2; p.torso.position.y=0.55;
+    // keep the foe pinned beneath
+    foe.mesh.rotation.x=-Math.PI/2; foe.mesh.position.y=MAT_TOP+0.3;
+
+    this.countTimer+=dt;
+    const target = pinTarget(foe.hp)*(foe.pinBonus||1);     // mash needed to escape
+    // resolve count cadence: 1,2,3 at ~1s each
+    const c=Math.floor(this.countTimer/1.0);
+    if(c>this.count && c<=3){ this.count=c; showCount(c); Audio.bell(); }
+
+    // escape check
+    if(foe.mash>=target){
+      foe.pinBonus=1;
+      hideStruggle(); announce('KICK OUT!',0.9,'#7fffd4'); Audio.pop(1.2);
+      foe.invuln=0.4; foe.setState(S.GETUP,0.7); foe.mesh.rotation.x=-Math.PI/2; // getup will lerp
+      foe.grappledBy=null;
+      // attacker pushed back to idle
+      this.setState(S.IDLE);
+      this.x += Math.sin(this.face)*-0.6; this.z += Math.cos(this.face)*-0.6;
+      return;
+    }
+    if(this.countTimer>=3.05){
+      hideStruggle(); this.count=3; showCount(3);
+      // PINFALL
+      endMatch(this, foe, 'PINFALL');
+    }
+    // decay mash slightly so it must be sustained
+    foe.mash=clamp(foe.mash-25*dt,0,9999);
+    updateStruggleUI(foe.mash/target);
+  }
+  _updSubAtk(dt){
+    const m=this.mesh; const p=m.userData.parts; const foe=this.foe;
+    m.position.set(this.x,MAT_TOP,this.z); m.rotation.set(0,this.face,0);
+    p.torso.rotation.x=0.6; p.lArm.rotation.x=-1.2; p.rArm.rotation.x=-1.2;
+    // foe writhing on the mat in front
+    const fwd=new THREE.Vector3(Math.sin(this.face),0,Math.cos(this.face));
+    foe.mesh.position.set(this.x+fwd.x*0.8,MAT_TOP+0.25,this.z+fwd.z*0.8);
+    foe.mesh.rotation.set(-Math.PI/2,this.face,0);
+    const fp=foe.mesh.userData.parts; const wr=Math.sin(this.t*16)*0.4;
+    fp.lArm.rotation.x=wr; fp.rArm.rotation.x=-wr;
+
+    this.subTimer-=dt;
+    // passive drift toward the attacker
+    this.subVal=clamp(this.subVal+0.04*dt + (this.spirit/100)*0.02*dt, 0, 1);
+
+    if(this.subVal>=1 && foe.hp<30){ // tap only if badly worn down - early holds just wear them out
+      hideStruggle(); endMatch(this, foe, 'SUBMISSION'); return;
+    }
+    if(this.subVal>=1){ this.subVal=0.85; } // cinch maxed but not hurt enough -> hold
+    if(this.subVal<=0 || this.subTimer<=0){
+      hideStruggle(); announce('ROPE BREAK!',0.8,'#fff');
+      this.stamina-=10; this.setState(S.IDLE); foe.invuln=0.3; foe.setState(S.GETUP,0.7);
+      foe.mesh.rotation.x=-Math.PI/2; foe.grappledBy=null; return;
+    }
+    // light tick damage while held
+    foe.hp=clamp(foe.hp-1.4*dt/foe.stats.tough,0,100); updateHpUI();
+    updateStruggleUI(this.subVal);
+  }
+  _poseWin(dt){
+    const p=this.mesh.userData.parts; const b=Math.sin(this.animClock*4);
+    p.lArm.rotation.x=-2.6; p.rArm.rotation.x=-2.6; p.torso.rotation.x=-0.1*b;
+    this.mesh.position.y=MAT_TOP+Math.abs(b)*0.15;
+  }
+
+  /* ---- being hit ---- */
+  _takeStrike(att, dmg){
+    if(this.state===S.GRABBED) return;
+    if(this.state===S.BLOCK){
+      // caught it: no damage, the striker recoils, momentum swings to the blocker
+      att.setState(S.HIT,0.35); att.vx=-Math.sin(att.face)*2; att.vz=-Math.cos(att.face)*2;
+      this.gainSpirit(5); this.setState(S.IDLE);
+      announce('BLOCKED',0.5,'#9fe8ff'); Audio.pop(0.4);
+      return;
+    }
+    this.hp=clamp(this.hp-dmg/this.stats.tough,0,100); updateHpUI();
+    this.stagger+=30;
+    // knockback
+    const a=att.face; this.vx=Math.sin(a)*2.4; this.vz=Math.cos(a)*2.4;
+    if(this.stagger>=100 || this.hp<=0){
+      this.stagger=0; this.downTime=1.0; this.finisherDazed=false; this.setState(S.DOWN,0); Audio.thump(0.7); shake(0.4);
+    } else if(this.stagger>=58){
+      // strung-together strikes leave them groggy: no reversals, free grapple
+      this.setState(S.DAZED,1.25); announce('DAZED!',0.6,'#9fe8ff');
+    } else {
+      this.setState(S.HIT,0.3);
+    }
+  }
+  _takeMove(att, dmg, impact){
+    // AKI matches build over minutes, not a handful of slams; finishers keep their punch
+    dmg*= impact>=1.6 ? 0.8 : 0.36;
+    this.hp=clamp(this.hp-dmg/this.stats.tough,0,100); updateHpUI();
+    this.spirit=clamp(this.spirit-dmg*0.5,0,100); updateSpiritUI();   // eating moves kills momentum
+    Audio.thump(impact); shake(impact*0.5); hitStop(impact*60); Audio.pop(0.6+impact*0.3);
+    // (knockdown handled when the grapple animation releases)
+  }
+}
+
+function lerpAngle(a,b,t){
+  let d=b-a; while(d>Math.PI)d-=Math.PI*2; while(d<-Math.PI)d+=Math.PI*2; return a+d*t;
+}
+// mash needed to kick out rises as you get hurt; each press is also worth less when hurt
+function pinTarget(hp){ return 14 + (1-hp/100)*46; }
+function mashValue(hp){ return 4 + 8*(hp/100); }
+
+/* ---------- 7. AI CONTROLLER ---------- */
+function updateAI(ai,dt){
+  const foe=ai.foe;
+  // reversal reactions
+  if(ai.state===S.GRABBED && ai.reverseTimer>0 && !ai.usedReverse){
+    ai.ai.reactCd-=dt;
+    if(ai.ai.reactCd<=0){ ai.attemptReverse(); }
+  } else { ai.ai.reactCd=rand(0.06,0.16); }
+
+  // pin kick-out mashing
+  if(ai.state===S.PIN_DEF){
+    ai.ai.mashCd-=dt;
+    if(ai.ai.mashCd<=0){
+      ai.ai.mashCd=rand(0.12,0.2);
+      // same mash curve as the human: a fresh wrestler kicks out hard, a hurt one barely stirs
+      let gain=mashValue(ai.hp);
+      if(ai.finisherDazed) gain*=0.7; // reeling from the finisher: only a healthy wrestler kicks out
+      if(ai.pinBonus>1) gain*=0.8;    // caught in a roll-up
+      ai.mash+=gain; // pushes toward escape
+    }
+    return;
+  }
+  // submission struggle (AI is the one caught)
+  if(ai.state===S.SUB_DEF){
+    ai.ai.mashCd-=dt;
+    if(ai.ai.mashCd<=0){ ai.ai.mashCd=rand(0.12,0.2); ai.grappledBy.subVal=clamp(ai.grappledBy.subVal-0.05*((ai.hp/100)+0.3),0,1); }
+    return;
+  }
+  // AI as submission attacker
+  if(ai.state===S.SUB_ATK){
+    ai.ai.mashCd-=dt;
+    if(ai.ai.mashCd<=0){ ai.ai.mashCd=rand(0.12,0.2); ai.subVal=clamp(ai.subVal+0.05,0,1); }
+    return;
+  }
+
+  // locked up: pick a move out of the tie-up after a human-ish beat
+  if(ai.state===S.TIE_ATK){
+    ai.ai.tieDecide-=dt;
+    if(ai.ai.tieDecide<=0){
+      if(ai.spirit>=100 && ai.tieKind==='strong'){ ai.tieAction('F'); return; }
+      const dirs=['F','S','A','D'];
+      if(!ai.tieRear && ai.tieKind==='weak' && Math.random()<0.28*ai.aggression+0.08){ ai.tieAction('L',dirs[Math.floor(Math.random()*4)]); return; }
+      if(ai.tieRear && foe.hp<45 && Math.random()<0.35){ ai.tieAction('K','F'); return; }   // roll-up
+      ai.tieAction(Math.random()<0.5?'J':'K', dirs[Math.floor(Math.random()*4)]);
+    }
+    return;
+  }
+
+  if(!ai.canAct()) return;
+
+  const dist=ai.distToFoe();
+
+  // they whipped you? no - we whipped them: meet them coming off the ropes
+  if(foe.state===S.WHIPPED){
+    if(ai.canCounterRunner() && ai.distToFoe()<1.9){
+      const r=Math.random(); ai.runnerCounter(r<0.4?' ':(r<0.7?'J':'K'));
+    } else { ai.vx*=0.85; ai.vz*=0.85; }
+    return;
+  }
+
+  // opponent is down: cover a hurt one, otherwise work them over on the mat
+  if(foe.state===S.DOWN){
+    ai.ai.decisionCd-=dt;
+    if(ai.ai.groundPlan===undefined) ai.ai.groundPlan = foe.hp<32||foe.finisherDazed ? 'pin' : (Math.random()<0.5?'head':'legs');
+    const sc=foe.mesh.scale.x||1;
+    const spot = ai.ai.groundPlan==='head' ? {x:foe.x+0.2,z:foe.z-1.85*sc-0.9} : ai.ai.groundPlan==='legs' ? {x:foe.x+0.9,z:foe.z-0.3*sc} : foe;
+    const ds=Math.hypot(spot.x-ai.x,spot.z-ai.z);
+    if(ds>0.5 && !(ai.ai.groundPlan==='pin'&&dist<=GRAPPLE_RANGE)){ steerToward(ai,spot,dt); return; }
+    if(ai.ai.decisionCd<=0){
+      ai.ai.decisionCd=rand(0.25,0.5);
+      if(ai.ai.groundPlan==='pin') ai.startPin();
+      else ai.doGrapple(Math.random()<0.55?'J':'K','');
+      ai.ai.groundPlan=undefined;
+    }
+    return;
+  }
+  ai.ai.groundPlan=undefined;
+
+  // a groggy rival: get behind them for a rear grapple, or just take the free strong lock-up
+  if(foe.state===S.DAZED){
+    if(ai.ai.rearTry===undefined) ai.ai.rearTry=Math.random()<0.45;
+    if(ai.ai.rearTry){
+      const bx=foe.x-Math.sin(foe.face)*1.0, bz=foe.z-Math.cos(foe.face)*1.0;
+      if(Math.hypot(bx-ai.x,bz-ai.z)>0.35){ steerToward(ai,{x:bx,z:bz},dt,1.25); return; }
+    }
+    if(dist<=GRAPPLE_RANGE){ ai.faceFoe(); ai.doGrapple('K',''); ai.ai.rearTry=undefined; }
+    else steerToward(ai,foe,dt);
+    return;
+  }
+  ai.ai.rearTry=undefined;
+
+  // read an incoming strike and block it
+  if(foe.state===S.STRIKE && !foe._lariat && foe.t<foe.dur*0.3 && dist<=STRIKE_RANGE+0.3 && ai.ai.blockRoll!==foe){
+    ai.ai.blockRoll=foe;                       // one roll per strike
+    if(Math.random()<0.3){ ai.doBlock(); return; }
+  }
+  if(foe.state!==S.STRIKE) ai.ai.blockRoll=null;
+  // stuff a slow strong lunge with a quick strike
+  if(foe.state===S.GRAP_START && foe.tieKind==='strong' && dist<=STRIKE_RANGE+0.3 && Math.random()<0.5*ai.aggression){
+    ai.doStrike(); return;
+  }
+
+  ai.ai.decisionCd-=dt;
+  if(dist>2.1){
+    steerToward(ai,foe,dt);
+    if(ai.ai.decisionCd<=0 && Math.random()<0.15*ai.aggression){ // occasional taunt from range
+      ai.doTaunt();
+    }
+  } else {
+    // in range — decide an action on a cooldown
+    if(ai.ai.decisionCd<=0){
+      ai.ai.decisionCd=rand(0.55,1.1)*(1.45-ai.aggression);
+      const r=Math.random();
+      if(r<0.38){ ai.doStrike(); }
+      else if(r<0.72 || ai.stamina<=30){ ai.doGrapple('J',''); }   // weak tie-up
+      else { ai.doGrapple('K',''); }                                // strong tie-up
+    } else {
+      // small idle reposition
+      ai.vx*=0.9; ai.vz*=0.9;
+    }
+  }
+}
+function steerToward(ai,foe,dt,mul){
+  const dx=foe.x-ai.x, dz=foe.z-ai.z; const d=Math.hypot(dx,dz)||1;
+  const sp=(ai.aggression>0.7?5.2:4.4)*ai.stats.speed*(mul||1);
+  ai.vx=dx/d*sp; ai.vz=dz/d*sp; if(ai.state!==S.WALK) ai.setState(S.WALK);
+}
+function randDir(){ return ['F','S','A','D'][Math.floor(Math.random()*4)]; }
+
+/* ---------- 8. MATCH STATE / KO / END ---------- */
+function checkKO(){ /* hook for future TKO logic; pins/subs decide matches */ }
+function endMatch(winner, loser, how){
+  GAME.state='end';
+  winner.setState(S.WIN,0); loser.setState(S.LOSE,0);
+  loser.mesh.rotation.x=-Math.PI/2; loser.mesh.position.y=MAT_TOP+0.3;
+  Audio.bell(); Audio.pop(1.6); setCrowd(0.22);
+  hideStruggle();
+  setTimeout(()=>{
+    document.getElementById('endTitle').textContent='WINNER';
+    document.getElementById('endSub').textContent=winner.name+'  —  by '+how;
+    showScreen('end');
+  }, 1400);
+}
+
+/* ---------- 9. CAMERA DIRECTOR ---------- */
+const Camera={
+  cineTimer:0,
+  cinematic(dur){ this.cineTimer=dur*0.9; },
+  update(dt){
+    if(this.cineTimer>0) this.cineTimer-=dt;
+    if(!P1||!P2) return;
+    const midx=(P1.x+P2.x)/2, midz=(P1.z+P2.z)/2;
+    const sep=Math.hypot(P1.x-P2.x,P1.z-P2.z);
+    let camDist=7.5+sep*0.6, camH=4.0, look=1.9;
+    if(this.cineTimer>0){ camDist=7.5; camH=3.2; look=2.0; } // dramatic low angle on finishers
+    if(GAME.state==='end'){ camDist=8; camH=3.6; }
+    // place camera on the +Z side, easing toward target
+    const tx=midx*0.85, ty=camH, tz=midz*0.6+camDist;
+    camera.position.x=smooth(camera.position.x,tx+shakeX,5,dt);
+    camera.position.y=smooth(camera.position.y,ty+shakeY,5,dt);
+    camera.position.z=smooth(camera.position.z,tz,5,dt);
+    camera.lookAt(midx, look, midz);
+  }
+};
+let shakeMag=0, shakeX=0, shakeY=0;
+function shake(m){ shakeMag=Math.max(shakeMag,m); }
+function updateShake(dt){
+  if(shakeMag>0.001){ shakeX=rand(-1,1)*shakeMag; shakeY=rand(-1,1)*shakeMag; shakeMag*=fdamp(0.86,dt); }
+  else { shakeX=0; shakeY=0; shakeMag=0; }
+}
+let HITSTOP=0, FOV_KICK=0, SLOWMO=0;
+function hitStop(ms){ HITSTOP=Math.max(HITSTOP,ms/1000); FOV_KICK=Math.max(FOV_KICK,ms*0.04); }
+function slowMo(sec){ SLOWMO=Math.max(SLOWMO,sec); }
+function updateFov(dt){
+  // impact punch: the lens widens on a hit and springs back
+  const want=42+FOV_KICK; FOV_KICK*=Math.pow(0.0015,dt);
+  if(Math.abs(camera.fov-want)>0.01){ camera.fov=want; camera.updateProjectionMatrix(); }
+}
+// impact flash: a camera-facing starburst that blooms and burns out, plus mat dust
+let _burstTex=null; const fxList=[];
+function burstTexture(){
+  if(_burstTex) return _burstTex;
+  _burstTex=makeCanvasTexture((x,w,h)=>{
+    x.translate(w/2,h/2); x.fillStyle='rgba(255,255,255,.95)';
+    for(let i=0;i<8;i++){ x.rotate(Math.PI/4); x.beginPath(); x.moveTo(0,-h*.46); x.lineTo(w*.07,-h*.1); x.lineTo(-w*.07,-h*.1); x.closePath(); x.fill(); }
+    x.fillStyle='rgba(255,236,170,1)'; x.beginPath(); x.arc(0,0,w*.12,0,Math.PI*2); x.fill();
+  },128,128);
+  return _burstTex;
+}
+function impactFx(px,py,pz,strength){
+  const spr=new THREE.Sprite(new THREE.SpriteMaterial({map:burstTexture(),transparent:true,depthWrite:false,opacity:.95}));
+  spr.position.set(px,py,pz); spr.scale.setScalar(.3); scene.add(spr);
+  fxList.push({o:spr,t:0,life:.22,kind:'burst',max:1.6*strength});
+  for(let i=0;i<6;i++){
+    const d=new THREE.Mesh(new THREE.BoxGeometry(.12,.12,.12),new THREE.MeshBasicMaterial({color:0xcfc9bd,transparent:true}));
+    d.position.set(px+rand(-.3,.3),MAT_TOP+.08,pz+rand(-.3,.3)); scene.add(d);
+    fxList.push({o:d,t:0,life:rand(.35,.6),kind:'dust',vx:rand(-1.4,1.4),vy:rand(.4,1.1),vz:rand(-1.4,1.4)});
+  }
+}
+function updateFx(dt){
+  for(let i=fxList.length-1;i>=0;i--){
+    const f=fxList[i]; f.t+=dt; const p=f.t/f.life;
+    if(p>=1){ scene.remove(f.o); f.o.material.dispose(); if(f.o.geometry) f.o.geometry.dispose(); fxList.splice(i,1); continue; }
+    if(f.kind==='burst'){ f.o.scale.setScalar(.3+f.max*easeOut(p)); f.o.material.opacity=.95*(1-p); f.o.material.rotation=p*.6; }
+    else { f.vy-=6*dt; f.o.position.x+=f.vx*dt; f.o.position.y=Math.max(MAT_TOP+.05,f.o.position.y+f.vy*dt); f.o.position.z+=f.vz*dt; f.o.material.opacity=1-p; }
+  }
+}
+
+/* ---------- HUD HELPERS ---------- */
+const $=id=>document.getElementById(id);
+function updateHpUI(){
+  setBar('p1hp',P1.hp); setBar('p2hp',P2.hp);
+}
+const hpTrail={p1:100,p2:100};
+function updateHpTrail(dt){
+  if(!P1||!P2) return;
+  [['p1',P1],['p2',P2]].forEach(([k,w])=>{
+    if(hpTrail[k]<w.hp) hpTrail[k]=w.hp;                         // healing/reset snaps up
+    else if(hpTrail[k]>w.hp) hpTrail[k]=Math.max(w.hp,hpTrail[k]-24*dt);
+    $(k+'trail').style.width=hpTrail[k]+'%';
+  });
+}
+function setBar(id,v){
+  const el=$(id); el.style.width=v+'%';
+  el.style.backgroundColor = v>55?'#2ecc40' : v>28?'#ffcb2e' : '#ff3b3b';
+}
+function updateSpiritUI(){
+  [['p1sp',P1],['p2sp',P2]].forEach(([id,w])=>{
+    const el=$(id); el.style.width=w.spirit+'%';
+    el.style.backgroundColor = w.spirit<40?'#3d8bff' : w.spirit<75?'#ffcb2e' : '#ff8a00';
+    el.classList.toggle('full',w.spirit>=100);
+  });
+  $('p1fin').classList.toggle('on',P1.spirit>=100);
+  $('p2fin').classList.toggle('on',P2.spirit>=100);
+}
+let announceTimer=0;
+function announce(text,dur,color){
+  const el=$('announce'); el.textContent=text; el.style.color=color||'#fff';
+  el.style.opacity=1; el.classList.remove('pop'); void el.offsetWidth; announceTimer=dur||1;
+}
+function showCount(n){
+  const el=$('count'); el.textContent=(n>=3?'3!':String(n)); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+}
+function showStruggle(tag){ $('struggleTag').textContent=tag; $('struggle').style.display='flex'; updateStruggleUI(0.5); }
+function hideStruggle(){ $('struggle').style.display='none'; }
+function updateStruggleUI(frac){ $('struggleBar').style.width=clamp(frac*100,0,100)+'%'; }
+function setCrowd(v){ CROWD_HYPE=v; if(Audio.crowdGain) Audio.crowdGain.gain.setTargetAtTime(v,Audio.ctx.currentTime,0.5); }
+function flashFx(){
+  const el=document.createElement('div');
+  el.style.cssText='position:absolute;inset:0;background:#fff;opacity:.5;z-index:20;pointer-events:none;transition:opacity .25s';
+  document.getElementById('game').appendChild(el);
+  requestAnimationFrame(()=>{ el.style.opacity='0'; setTimeout(()=>el.remove(),260); });
+}
+
+/* ---------- INPUT ---------- */
+const keys={}; let justPressed={};
+window.addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k)) e.preventDefault();
+  if(!keys[k]) justPressed[k]=true;
+  keys[k]=true;
+});
+window.addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; });
+
+// touch state mirrors into keys[]
+function bindTouchButton(id,key){
+  const el=$(id); if(!el) return;
+  const dn=e=>{ e.preventDefault(); if(!keys[key]) justPressed[key]=true; keys[key]=true; };
+  const up=e=>{ e.preventDefault(); keys[key]=false; };
+  el.addEventListener('touchstart',dn,{passive:false}); el.addEventListener('touchend',up,{passive:false});
+  el.addEventListener('mousedown',dn); el.addEventListener('mouseup',up); el.addEventListener('mouseleave',up);
+}
+let stickVec={x:0,y:0};
+function initTouch(){
+  const isTouch = matchMedia('(pointer:coarse)').matches || ('ontouchstart' in window);
+  if(!isTouch) return;
+  $('touch').classList.add('on');
+  $('hint').style.display='none';
+  // phones get the performance tier by default (the higher-res tiers are heavy on mobile GPUs)
+  QUALITY=0; resize();
+  document.querySelectorAll('.qbtn').forEach(b=>b.classList.toggle('sel', b.dataset.q==='0'));
+  bindTouchButton('tStrike',' '); bindTouchButton('tLight','j'); bindTouchButton('tStrong','k');
+  bindTouchButton('tRev','l'); bindTouchButton('tFin','f'); bindTouchButton('tTaunt','t');
+  const stick=$('stick'),nub=$('nub'); let origin=null;
+  const set=(dx,dy)=>{
+    const max=46; const d=Math.hypot(dx,dy); if(d>max){ dx=dx/d*max; dy=dy/d*max; }
+    nub.style.transform=`translate(${dx}px,${dy}px)`;
+    stickVec.x=dx/max; stickVec.y=dy/max;
+    // mirror into WASD for grapple direction logic
+    keys['w']=stickVec.y<-0.4; keys['s']=stickVec.y>0.4; keys['a']=stickVec.x<-0.4; keys['d']=stickVec.x>0.4;
+  };
+  const start=e=>{ e.preventDefault(); const t=e.touches[0]; const r=stick.getBoundingClientRect(); origin={x:r.left+r.width/2,y:r.top+r.height/2}; set(t.clientX-origin.x,t.clientY-origin.y); };
+  const move=e=>{ if(!origin) return; e.preventDefault(); const t=e.touches[0]; set(t.clientX-origin.x,t.clientY-origin.y); };
+  const end=e=>{ e.preventDefault(); origin=null; nub.style.transform='translate(0,0)'; stickVec={x:0,y:0}; keys['w']=keys['a']=keys['s']=keys['d']=false; };
+  stick.addEventListener('touchstart',start,{passive:false}); stick.addEventListener('touchmove',move,{passive:false}); stick.addEventListener('touchend',end,{passive:false});
+}
+
+function dirFromKeys(){
+  if(keys['w']) return 'F'; if(keys['s']) return 'S';
+  if(keys['a']) return 'A'; if(keys['d']) return 'D'; return '';
+}
+function handlePlayerInput(dt){
+  const p=P1;
+  // contextual defensive inputs first
+  if(p.state===S.TIE_ATK){
+    const d=dirFromKeys();
+    if(justPressed['j']) p.tieAction('J',d);
+    else if(justPressed['k']) p.tieAction('K',d);
+    else if(justPressed['l']) p.tieAction('L',d);
+    else if(justPressed['f']) p.tieAction('F',d);
+    return;
+  }
+  if(p.state===S.TIE_DEF||p.state===S.GRABBED){ if(justPressed['l']) p.attemptReverse(); return; }
+  if(p.state===S.PIN_DEF){ if(justPressed[' ']||justPressed['l']||justPressed['j']||justPressed['k']) p.mash+=mashValue(p.hp)*(p.finisherDazed?0.7:1); return; }
+  if(p.state===S.SUB_DEF){ if(justPressed['l']||justPressed[' ']) p.grappledBy.subVal=clamp(p.grappledBy.subVal-0.07,0,1); return; }
+  if(p.state===S.SUB_ATK){ if(justPressed['k']||justPressed[' ']) p.subVal=clamp(p.subVal+0.07,0,1); return; }
+  if(!p.canAct()) return;
+
+  // movement (world-aligned; camera sits on +Z so this reads correctly)
+  let mx=0,mz=0;
+  if(keys['a']) mx-=1; if(keys['d']) mx+=1;
+  if(keys['w']) mz-=1; if(keys['s']) mz+=1;
+  if(stickVec.x||stickVec.y){ mx=stickVec.x; mz=stickVec.y; }
+  const run=keys['shift']?1.5:1; const sp=4.6*run*p.stats.speed;
+  if(mx||mz){ const d=Math.hypot(mx,mz)||1; p.vx=mx/d*sp; p.vz=mz/d*sp; if(p.state!==S.WALK) p.setState(S.WALK); }
+
+  // actions: meet a whipped runner first, then cover a downed rival, then strike/grapple
+  const foeDown = P2.state===S.DOWN;
+  if(justPressed[' ']){
+    if(p.runnerCounter(' ')) {}
+    else if(foeDown && p.distToFoe()<=GRAPPLE_RANGE+0.2) p.startPin();
+    else p.doStrike();
+  }
+  if(justPressed['j']){ if(!p.runnerCounter('J')) p.doGrapple('J', dirFromKeys()); }
+  if(justPressed['k']){ if(!p.runnerCounter('K')) p.doGrapple('K', dirFromKeys()); }
+  if(justPressed['f']) p.doFinisher();
+  if(justPressed['t']) p.doTaunt();
+  if(justPressed['l']) p.doBlock();
+}
+
+/* ---------- GAME FLOW ---------- */
+const GAME={ state:'title' };
+let P1=null,P2=null;
+
+function startMatch(){
+  Audio.init(); setCrowd(0.12);
+  // clean old wrestlers if rematch
+  if(P1){ disposeWrestler(P1); disposeWrestler(P2); }
+  const pc=ROSTER[GAME.pick||0];
+  let ri=Math.floor(Math.random()*(ROSTER.length-1)); if(ri>=(GAME.pick||0)) ri++;
+  const rc=ROSTER[ri];
+  const opts=(r,extra)=>Object.assign({name:r.name,skin:r.skin,hair:r.hair,trunk:r.trunk,look:r.look,
+    stats:r.stats,aggression:r.aggression},extra);
+  P1=new Wrestler(opts(pc,{isPlayer:true, x:-2.5,z:0,face:Math.PI/2}));
+  P2=new Wrestler(opts(rc,{isPlayer:false,x: 2.5,z:0,face:-Math.PI/2}));
+  P1.foe=P2; P2.foe=P1;
+  $('p1name').textContent=P1.name; $('p2name').textContent=P2.name;
+  P1.hp=P2.hp=100; P1.spirit=P2.spirit=0; updateHpUI(); updateSpiritUI();
+  hpTrail.p1=hpTrail.p2=100;
+  hideScreens(); GAME.state='intro'; document.body.classList.remove('menu');
+  announce(pc.name+'  VS  '+rc.name,1.4,'#ffcb2e'); Audio.bell();
+  setTimeout(()=>{ if(GAME.state==='intro'||GAME.state==='match') announce('FIGHT!',0.9,'#ffcb2e'); },900);
+  setTimeout(()=>{ if(GAME.state==='intro') GAME.state='match'; }, 800);
+}
+function disposeWrestler(w){
+  scene.remove(w.mesh); if(w.mesh.userData.shadow) scene.remove(w.mesh.userData.shadow);
+}
+
+function hideScreens(){ document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on')); }
+function showScreen(id){ hideScreens(); $(id).classList.add('on'); }
+function hideAllOverlaysForPlay(){ hideScreens(); }
+
+function separateBodies(){
+  // gentle push-apart so free-moving wrestlers don't interpenetrate (reads as a glitch)
+  if(!P1||!P2||!P1.canAct()||!P2.canAct()) return;   // never during grapples/pins/throws
+  const dx=P2.x-P1.x, dz=P2.z-P1.z; const d=Math.hypot(dx,dz);
+  const min=1.05;
+  if(d<min && d>0.0001){
+    const push=(min-d)*0.5, nx=dx/d, nz=dz/d;
+    P1.x=clamp(P1.x-nx*push,-RING_LIMIT,RING_LIMIT); P1.z=clamp(P1.z-nz*push,-RING_LIMIT,RING_LIMIT);
+    P2.x=clamp(P2.x+nx*push,-RING_LIMIT,RING_LIMIT); P2.z=clamp(P2.z+nz*push,-RING_LIMIT,RING_LIMIT);
+  }
+}
+
+/* ---------- MAIN LOOP ---------- */
+function loop(){
+  requestAnimationFrame(loop);
+  let frozeInput=false;
+  // the cap keeps physics sane after tab switches; too tight a cap turns slow devices
+  // into slow motion (at 0.05, anything under 20fps plays the match at reduced speed)
+  let dt=clock.getDelta(); dt=Math.min(dt,0.066);
+  // finisher slow motion: burns down in real time while the sim runs at 35%
+  if(SLOWMO>0){ SLOWMO-=dt; dt*=0.35; }
+
+  // announce fade
+  if(announceTimer>0){ announceTimer-=dt; if(announceTimer<=0) $('announce').style.opacity=0; }
+
+  updateShake(dt);
+  updateCrowd(dt);
+  updateRopes(dt);
+  updateFx(dt);
+  updateFov(dt);
+  updateHpTrail(dt);
+
+  const playing = (GAME.state==='match'||GAME.state==='intro'||GAME.state==='end');
+  if(playing && P1 && P2){
+    if(HITSTOP>0){
+      HITSTOP-=dt;               // freeze the sim for weight, but keep camera shake alive
+      frozeInput=true;           // hold presses for the first frame after the freeze
+    } else if(GAME.state==='match'){
+      if(GAME.cpuVsCpu) updateAI(P1,dt); else handlePlayerInput(dt);   // CPU vs CPU: balance testing
+      updateAI(P2,dt);
+      P1.update(dt); P2.update(dt);
+      separateBodies();
+    } else {
+      // intro / end: still animate poses, no control
+      P1.update(dt); P2.update(dt);
+    }
+    Camera.update(dt);
+    // crowd gentle bob
+    if(crowdGroup) crowdGroup.position.y=Math.sin(clock.elapsedTime*1.5)*0.06;
+  }
+
+  if(!frozeInput) justPressed={};
+  renderer.render(scene,camera);
+}
+
+/* ---------- UI WIRING ---------- */
+function buildRoster(){
+  const wrap=$('roster'); GAME.pick=0;
+  const showStats=r=>{ const s=r.stats, f=v=>Math.round(v*10);
+    $('rstats').textContent=r.name+' — SPD '+f(s.speed)+' · PWR '+f(s.power)+' · GRIT '+f(s.tough)+' · SPIRIT '+f(s.spirit); };
+  ROSTER.forEach((r,i)=>{
+    const d=document.createElement('div'); d.className='rcard'+(i===0?' sel':'');
+    d.innerHTML='<div class="rdot" style="background:'+r.icon+'"></div><div class="rn">'+r.name+'</div><div class="rs">'+r.style+'</div>';
+    d.onclick=()=>{ GAME.pick=i; wrap.querySelectorAll('.rcard').forEach(s=>s.classList.remove('sel')); d.classList.add('sel'); showStats(r); };
+    wrap.appendChild(d);
+  });
+  showStats(ROSTER[0]);
+}
+function wireUI(){
+  $('startBtn').onclick=()=>startMatch();
+  $('howBtn').onclick=()=>showScreen('howto');
+  $('howBack').onclick=()=>showScreen('title');
+  $('rematchBtn').onclick=()=>startMatch();
+  $('menuBtn').onclick=()=>{ GAME.state='title'; document.body.classList.add('menu'); showScreen('title'); };
+  document.querySelectorAll('.qbtn').forEach(b=>{
+    b.onclick=()=>{
+      document.querySelectorAll('.qbtn').forEach(x=>x.classList.remove('sel')); b.classList.add('sel');
+      QUALITY=parseInt(b.dataset.q,10); resize();
+    };
+  });
+}
+
+/* ---------- BOOT ---------- */
+initScene();
+buildRoster();
+wireUI();
+initTouch();
+loop();
+
+})();
+</script>
+</body>
+</html>
