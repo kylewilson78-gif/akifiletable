@@ -1397,7 +1397,9 @@ class Wrestler{
     if(this.whipPhase==='back'){
       // nobody met them coming off the ropes: they pull up
       const blocked=this.distToFoe()<0.8 && this.foe.canAct();
-      if(this.whipDist>6.5 || blocked || Math.abs(this.x)>LIM || Math.abs(this.z)>LIM){
+      // run the full width of the ring: stopping at a fixed distance made the runner pull up
+      // short of anyone standing near the rope they were whipped from, so counters whiffed
+      if(this.whipDist>13 || blocked || Math.abs(this.x)>LIM || Math.abs(this.z)>LIM){
         this.x=clamp(this.x,-RING_LIMIT,RING_LIMIT); this.z=clamp(this.z,-RING_LIMIT,RING_LIMIT);
         this.whipPhase=null; this.setState(S.IDLE);
       }
@@ -1638,7 +1640,17 @@ class Wrestler{
     const p=this.mesh.userData.parts; const t=this.t/this.dur;
     const arm=this._strikeArm<0?p.lArm:p.rArm;
     const swing=Math.sin(clamp(t,0,1)*Math.PI);
-    arm.rotation.x=-2.2*swing; p.torso.rotation.x=0.18*swing; p.torso.rotation.y=this._strikeArm*0.2*swing;
+    if(this._lariat){
+      // lariat: arm out straight, stepping into the runner so a slow runner still gets met
+      if(!this.moveHit){
+        const f=this.foe, dx=f.x-this.x, dz=f.z-this.z, d=Math.hypot(dx,dz)||1;
+        if(d>0.9){ this.x=clamp(this.x+dx/d*4.5*dt,-RING_LIMIT,RING_LIMIT); this.z=clamp(this.z+dz/d*4.5*dt,-RING_LIMIT,RING_LIMIT); }
+        this.faceFoe();
+      }
+      arm.rotation.x=-1.57; arm.rotation.z=(this._strikeArm||1)*0.9*swing; p.torso.rotation.y=-0.45*swing;
+    } else {
+      arm.rotation.x=-2.2*swing; p.torso.rotation.x=0.18*swing; p.torso.rotation.y=this._strikeArm*0.2*swing;
+    }
     // contact ~ halfway
     if(!this.moveHit && t>=0.45){
       this.moveHit=true;
@@ -2229,6 +2241,7 @@ function separateBodies(){
 /* ---------- MAIN LOOP ---------- */
 function loop(){
   requestAnimationFrame(loop);
+  let frozeInput=false;
   // the cap keeps physics sane after tab switches; too tight a cap turns slow devices
   // into slow motion (at 0.05, anything under 20fps plays the match at reduced speed)
   let dt=clock.getDelta(); dt=Math.min(dt,0.066);
@@ -2249,6 +2262,7 @@ function loop(){
   if(playing && P1 && P2){
     if(HITSTOP>0){
       HITSTOP-=dt;               // freeze the sim for weight, but keep camera shake alive
+      frozeInput=true;           // hold presses for the first frame after the freeze
     } else if(GAME.state==='match'){
       if(GAME.cpuVsCpu) updateAI(P1,dt); else handlePlayerInput(dt);   // CPU vs CPU: balance testing
       updateAI(P2,dt);
@@ -2263,7 +2277,7 @@ function loop(){
     if(crowdGroup) crowdGroup.position.y=Math.sin(clock.elapsedTime*1.5)*0.06;
   }
 
-  justPressed={};
+  if(!frozeInput) justPressed={};
   renderer.render(scene,camera);
 }
 
